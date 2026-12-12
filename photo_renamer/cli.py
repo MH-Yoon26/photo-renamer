@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .geocode import Geocoder
 from .metadata import ffprobe_path
-from .upload import DEFAULT_STAGES, dest_dir, plan_upload, run_upload
+from .upload import DEFAULT_STAGES, dest_dir, plan_upload, run_upload, trash
 from .planner import apply_plan, build_plan, load_aliases, load_family, undo, write_plan
 
 DATA_DIR = Path.home() / "PhotoRenamer"
@@ -96,8 +96,11 @@ def cmd_upload(args) -> int:
         print(f"미리보기: 폴더 {len(jobs)}개, 파일 {sum(len(j.files) for j in jobs)}개. 실제로 복사하려면 --미리보기를 빼세요.")
         return 0
     stats = run_upload(jobs, DATA_DIR / "업로드기록.json", progress=_progress,
-                       hash_path=DATA_DIR / "업로드해시.json")
+                       hash_path=DATA_DIR / "업로드해시.json",
+                       delete_source=trash if args.delete_source else None)
     print(f"복사 {stats['복사']}, 중복이라 건너뜀 {stats['중복']}, 오류 {stats['오류']}, 끝난 폴더 {stats['폴더']}/{len(jobs)}")
+    if args.delete_source:
+        print(f"올라간 것을 확인하고 원본을 휴지통으로 보냄: {stats['원본삭제']}개")
     for f in stats["문제파일"]:
         print("  확인 필요:", f)
     print("구글 드라이브 앱이 G: 드라이브의 새 파일을 자동으로 올립니다.")
@@ -137,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="완료로 볼 단계 (기본: 시간장소,인물,상황)")
         sp.add_argument("--미리보기", "--dry-run", dest="dry_run", action="store_true",
                         help="복사하지 않고 목록만 보기")
+        sp.add_argument("--원본삭제", "--delete-source", dest="delete_source", action="store_true",
+                        help="G:에 올라간 것이 확인된 파일만 원본을 휴지통으로 보냄")
         sp.set_defaults(func=cmd_upload)
 
     args = p.parse_args(argv)

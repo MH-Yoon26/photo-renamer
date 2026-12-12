@@ -91,3 +91,35 @@ def test_date_place_folders_from_file_index(tmp_path):
         "2003-05-03_1000_안면도.jpg", "2003-05-03_1000_안면도.xmp"]  # 짝 파일도 함께
     assert (y / "2003-05-03_서산시" / "2003-05-03_1800_서산시.jpg").exists()
     assert (y / "2003-05-03" / "2003-05-03_1900_민형.jpg").exists()
+
+
+def test_delete_source_after_verified_copy(tmp_path):
+    done = tmp_path / "완료폴더.json"
+    hashes = tmp_path / "hash.json"
+    media = tmp_path / "미디어"
+    inbox = tmp_path / "작업 전"
+    d = _folder(inbox, "a", {"2003-05-03_1000.jpg": b"aa", "2003-05-03_1001.jpg": b"bb"}, done)
+    deleted = []
+
+    def fake_trash(p):
+        deleted.append(p.name)
+        p.unlink()
+
+    stats = run_upload(plan_upload(done, media), hash_path=hashes, delete_source=fake_trash)
+    assert stats["복사"] == 2 and stats["원본삭제"] == 2
+    assert not d.exists()  # 빈 폴더도 정리
+    assert (media / "2003" / "2003-05-03" / "2003-05-03_1000.jpg").read_bytes() == b"aa"
+
+
+
+def test_missing_upload_is_copied_again_before_delete(tmp_path):
+    done = tmp_path / "완료폴더.json"
+    hashes = tmp_path / "hash.json"
+    media = tmp_path / "미디어"
+    d = _folder(tmp_path / "in", "a", {"2003-05-03_1000.jpg": b"aa"}, done)
+    run_upload(plan_upload(done, media), hash_path=hashes)
+    up = media / "2003" / "2003-05-03" / "2003-05-03_1000.jpg"
+    up.unlink()  # 드라이브 쪽 사본이 사라졌다면
+    stats = run_upload(plan_upload(done, media), hash_path=hashes, delete_source=lambda p: p.unlink())
+    assert stats["복사"] == 1 and stats["원본삭제"] == 1
+    assert up.read_bytes() == b"aa"

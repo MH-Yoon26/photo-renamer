@@ -18,6 +18,8 @@
   (기록 저장 전에 끊긴 경우 이어하기용).
 - 같은 이름인데 크기가 다르면 다른 사진이므로 덮어쓰지 않고 " (2)" 같은 번호를 붙여 복사한다.
 - 복사는 임시 이름(.part)으로 한 뒤 바꿔서, 반쯤 복사된 파일이 올라가지 않게 한다.
+- `--원본삭제`를 주면, G:에 같은 크기로 복사된 것이 확인된 파일(또는 같은 내용이 이미 올라가 있는
+  파일)만 원본을 휴지통으로 보낸다. 빈 폴더도 지운다.
 """
 from __future__ import annotations
 
@@ -141,19 +143,19 @@ def _save_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def _copy_one(src: Path, dst_dir: Path, cache: dict, hashes: dict[str, str]) -> str:
-    """'복사' / '중복'(같은 사진이 이미 있음)."""
+def _copy_one(src: Path, dst_dir: Path, cache: dict, hashes: dict[str, str]) -> tuple[str, str]:
+    """('복사' 또는 '중복', 내용 해시)."""
     digest = file_hash(src)
-    if digest in hashes:
-        return "중복"
     size = src.stat().st_size
+    if _uploaded_copy(hashes, digest, size):  # 기록만 있고 G:에서 사라졌으면 다시 복사
+        return "중복", digest
     base = strip_counter(src.stem)
     existing = _listing(dst_dir, cache)
     for name, sz in existing.items():
         p = Path(name)
         if strip_counter(p.stem) == base and p.suffix.lower() == src.suffix.lower() and sz == size:
             hashes[digest] = str(dst_dir / name)
-            return "중복"
+            return "중복", digest
     dst_dir.mkdir(parents=True, exist_ok=True)
     n = 1
     while (name := with_counter(base, n) + src.suffix) in existing:
@@ -164,13 +166,40 @@ def _copy_one(src: Path, dst_dir: Path, cache: dict, hashes: dict[str, str]) -> 
     os.replace(tmp, dst)
     existing[name] = size
     hashes[digest] = str(dst)
-    return "복사"
+    return "복사", digest
+
+
+def trash(p: Path) -> None:
+    """윈도우 휴지통으로 보내기 (되살릴 수 있게)."""
+    from send2trash import send2trash
+    send2trash(str(p))
+
+
+def _uploaded_copy(hashes: dict[str, str], digest: str, size: int) -> bool:
+    """이 내용이 G:에 실제로 같은 크기로 있는지."""
+    dst = hashes.get(digest)
+    if not dst:
+        return False
+    try:
+        return Path(dst).stat().st_size == size
+    except OSError:
+        return False
+
+
+def _remove_empty_dirs(root: Path) -> None:
+    """root 아래(자신 포함)의 빈 폴더 지우기. 파일이 하나라도 있으면 그대로."""
+    for d in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True) + [root]:
+        try:
+            d.rmdir()
+        except OSError:
+            pass
 
 
 def run_upload(jobs: list[FolderJob], log_path: Path | None = None,
                progress: Callable[[str, int, int], None] | None = None,
-               hash_path: Path | None = None) -> dict:
-    stats = {"복사": 0, "중복": 0, "오류": 0, "폴더": 0}
+               hash_path: Path | None = None,
+               delete_source: Callable[[Path], None] | None = None) -> dict:
+    stats = {"복사": 0, "중복": 0, "오류": 0, "폴더": 0, "원본삭제": 0}
     conflicts: list[str] = []
     total = sum(len(j.files) for j in jobs)
     cache: dict = {}
@@ -181,17 +210,26 @@ def run_upload(jobs: list[FolderJob], log_path: Path | None = None,
         for f in job.files:
             i += 1
             try:
-                r = _copy_one(f, dest_dir(job, f), cache, hashes)
+                r, digest = _copy_one(f, dest_dir(job, f), cache, hashes)
             except OSError as e:
                 r = "오류"
                 conflicts.append(f"{f} (오류: {e})")
             stats[r] += 1
             if r == "오류":
                 ok = False
+            elif delete_source:
+                try:
+                    if _uploaded_copy(hashes, digest, f.stat().st_size):
+                        delete_source(f)
+                        stats["원본삭제"] += 1
+                except OSError as e:
+                    conflicts.append(f"{f} (원본 삭제 실패: {e})")
             if progress:
                 progress("업로드 복사", i, total)
         if hash_path is not None:
             _save_json(hash_path, hashes)
+        if delete_source:
+            _remove_empty_dirs(job.src)
         if ok:
             stats["폴더"] += 1
             if log_path:

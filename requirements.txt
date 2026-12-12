@@ -2,3 +2,4 @@ Pillow>=10.0
 pillow-heif>=0.16
 requests>=2.31
 tzdata; sys_platform == "win32"
+send2trash>=1.8
