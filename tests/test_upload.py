@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from photo_renamer.file_index import FileIndex
 from photo_renamer.planner import mark_done
 from photo_renamer.upload import plan_upload, run_upload
 
@@ -27,8 +28,8 @@ def test_year_folders_and_only_fully_done(tmp_path):
     assert [j.src for j in jobs] == [a]
     stats = run_upload(jobs, tmp_path / "log.json")
     assert stats["복사"] == 3 and stats["폴더"] == 1
-    assert (media / "2003" / "2003-05-03_1430_안면도.jpg").read_bytes() == b"a" * 10
-    assert (media / "2003" / "2003-05-03_1431_안면도.mp4").exists()
+    assert (media / "2003" / "2003-05-03" / "2003-05-03_1430_안면도.jpg").read_bytes() == b"a" * 10
+    assert (media / "2003" / "2003-05-03" / "2003-05-03_1431_안면도.mp4").exists()
     assert (media / "날짜 미상" / "scan.jpg").exists()
     assert (a / "2003-05-03_1430_안면도.jpg").exists()  # 원본 유지
     assert run_upload(plan_upload(done, media))["중복"] == 3  # 다시 실행: 이어하기
@@ -43,9 +44,9 @@ def test_duplicate_from_drive_copy_skipped_and_different_photo_numbered(tmp_path
     media = tmp_path / "미디어"
     stats = run_upload(plan_upload(done, media))
     assert stats["복사"] == 2 and stats["중복"] == 1
-    names = sorted(p.name for p in (media / "2010").iterdir())
+    names = sorted(p.name for p in (media / "2010" / "2010-07-01").iterdir())
     assert names == ["2010-07-01_1200_제주시 (2).jpg", "2010-07-01_1200_제주시.jpg"]
-    assert (media / "2010" / "2010-07-01_1200_제주시.jpg").read_bytes() == b"x" * 10
+    assert (media / "2010" / "2010-07-01" / "2010-07-01_1200_제주시.jpg").read_bytes() == b"x" * 10
 
 
 def test_keep_folders_and_stage_option(tmp_path):
@@ -54,7 +55,7 @@ def test_keep_folders_and_stage_option(tmp_path):
     media = tmp_path / "미디어"
     assert plan_upload(done, media) == []
     run_upload(plan_upload(done, media, ("시간장소",), keep_folders=True))
-    assert (media / "2003" / "030503_민형_안면도" / "2003-05-03_1430.jpg").exists()
+    assert (media / "2003" / "2003-05-03" / "030503_민형_안면도" / "2003-05-03_1430.jpg").exists()
 
 
 def test_same_content_different_name_is_skipped_across_runs(tmp_path):
@@ -67,5 +68,26 @@ def test_same_content_different_name_is_skipped_across_runs(tmp_path):
     _folder(tmp_path / "D", "drive", {"2002-07-05_2120.jpg": b"same", "2002-07-05_2121.jpg": b"new"}, done)
     stats = run_upload(plan_upload(done, media), hash_path=hashes)
     assert stats["복사"] == 1 and stats["중복"] == 2  # H 사본(이름) + 드라이브 사본(내용)
-    assert not (media / "2002" / "2002-07-05_2120.jpg").exists()
-    assert (media / "2002" / "2002-07-05_2121.jpg").exists()
+    assert not (media / "2002" / "2002-07-05" / "2002-07-05_2120.jpg").exists()
+    assert (media / "2002" / "2002-07-05" / "2002-07-05_2121.jpg").exists()
+
+
+def test_date_place_folders_from_file_index(tmp_path):
+    done = tmp_path / "완료폴더.json"
+    d = _folder(tmp_path / "H", "030503_가족", {
+        "2003-05-03_1000_안면도.jpg": b"a", "2003-05-03_1000_안면도.xmp": b"x",
+        "2003-05-03_1800_서산시.jpg": b"b", "2003-05-03_1900_민형.jpg": b"c"}, done)
+    db = tmp_path / "파일정보.sqlite3"
+    idx = FileIndex(db)
+    idx.upsert(d / "2003-05-03_1000_안면도.jpg", taken="2003-05-03 10:00:00", place="안면도")
+    idx.upsert(d / "2003-05-03_1800_서산시.jpg", taken="2003-05-03 18:00:00", place="서산시")
+    # 장소 없이 인물만: 파일명 셋째 부분(민형)을 장소로 오인하면 안 됨
+    idx.upsert(d / "2003-05-03_1900_민형.jpg", taken="2003-05-03 19:00:00", people="민형")
+    idx.close()
+    media = tmp_path / "미디어"
+    run_upload(plan_upload(done, media, index_path=db))
+    y = media / "2003"
+    assert sorted(p.name for p in (y / "2003-05-03_안면도").iterdir()) == [
+        "2003-05-03_1000_안면도.jpg", "2003-05-03_1000_안면도.xmp"]  # 짝 파일도 함께
+    assert (y / "2003-05-03_서산시" / "2003-05-03_1800_서산시.jpg").exists()
+    assert (y / "2003-05-03" / "2003-05-03_1900_민형.jpg").exists()

@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -15,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
+from .file_index import FileIndex
 from .folder_hints import FolderHint, parse_folder_name
 from .metadata import MEDIA_EXTS, MediaInfo, read_media
 from .naming import OUR_NAME, build_stem, strip_counter, with_counter
@@ -115,6 +117,7 @@ def build_plan(
     workers: int = 8,
     use_folder_names: bool = True,
     aliases: dict[str, str] | None = None,
+    known_people: set[str] | None = None,
     progress: Callable[[str, int, int], None] | None = None,
 ) -> list[PlanRow]:
     files = list(iter_media(root))
@@ -131,12 +134,17 @@ def build_plan(
 
     adjusted = _apply_folder_dates(files, infos) if use_folder_names else {}
 
+    known = set(known_people or ()) | set(aliases or {}) | set((aliases or {}).values())
     rows: list[PlanRow] = []
     for i, (path, info) in enumerate(zip(files, infos), 1):
         if info is None or info.taken_at is None:
             rows.append(PlanRow(src=path, new_name=path.name, status="오류", time_source="none"))
             continue
         hint = _hint(path.parent) if use_folder_names else FolderHint()
+        if hint.place and not hint.people:
+            words = [w for w in re.split(r"[\s,]+", hint.place) if w]
+            if words and all(w in known for w in words):  # "030504_수하" -> 장소 아니라 인물
+                hint = FolderHint(day=hint.day, people=words, place="")
         taken, source = adjusted.get(path, (info.taken_at, info.time_source))
         place = place_lookup(info.lat, info.lon) if place_lookup else ""
         place_source = "GPS" if place else ""
@@ -207,6 +215,14 @@ def load_aliases(path: Path) -> dict[str, str]:
     return out
 
 
+def load_family(path: Path) -> set[str]:
+    """가족.csv (이름,관계,생일)의 이름 목록"""
+    if not path.exists():
+        return set()
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return {row["이름"].strip() for row in csv.DictReader(f) if (row.get("이름") or "").strip()}
+
+
 def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="", encoding="utf-8-sig") as f:  # 엑셀 호환
@@ -218,6 +234,13 @@ def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
     return out
 
 
+def _plan_infos(path: Path) -> dict[str, dict[str, str]]:
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return {row["원래경로"]: {"taken": row.get("촬영시간", ""), "place": row.get("장소", ""),
+                                 "people": row.get("인물", "")}
+                for row in csv.DictReader(f)}
+
+
 def read_plan(path: Path) -> list[tuple[Path, str, str]]:
     with open(path, newline="", encoding="utf-8-sig") as f:
         return [(Path(row["원래경로"]), row["새이름"], row["상태"]) for row in csv.DictReader(f)]
@@ -225,7 +248,8 @@ def read_plan(path: Path) -> list[tuple[Path, str, str]]:
 
 def apply_plan(plan_csv: Path, log_path: Path,
                progress: Callable[[str, int, int], None] | None = None,
-               done_path: Path | None = None, stage: str = "시간장소") -> dict[str, int]:
+               done_path: Path | None = None, stage: str = "시간장소",
+               index_path: Path | None = None) -> dict[str, int]:
     """CSV 계획대로 이름을 바꾼다. 사용자가 CSV의 '새이름'을 고쳤다면 그것을 따른다.
 
     done_path를 주면, 폴더 안의 모든 대상 파일이 문제없이 끝난 폴더를
@@ -235,6 +259,12 @@ def apply_plan(plan_csv: Path, log_path: Path,
     items = [(src, new, st) for src, new, st in plan if st == "변경" and new and new != src.name]
     stats = {"변경": 0, "건너뜀": 0, "오류": 0}
     failed_dirs: set[Path] = {src.parent for src, _, st in plan if st == "오류"}
+    idx = FileIndex(index_path) if index_path is not None else None
+    infos = _plan_infos(plan_csv) if idx is not None else {}
+    if idx is not None:
+        for src, _, st in plan:
+            if st == "유지":
+                idx.upsert(src, **infos.get(str(src), {}))
     log_path.parent.mkdir(parents=True, exist_ok=True)
     total = len(items)
     done_count = 0
@@ -256,6 +286,11 @@ def apply_plan(plan_csv: Path, log_path: Path,
                 _rename_with_sidecars(src, dst, log, stats)
                 if stats["변경"] == before:
                     failed_dirs.add(src.parent)
+                elif idx is not None:
+                    idx.move(src, dst)
+                    idx.upsert(dst, **infos.get(str(src), {}))
+                    if done_count % 200 == 0:
+                        idx.commit()
                 done_count += 1
                 if progress and (done_count % 100 == 0 or done_count == total):
                     progress("이름 바꾸기", done_count, total)
@@ -264,6 +299,8 @@ def apply_plan(plan_csv: Path, log_path: Path,
                 failed_dirs.update(b[0].parent for b in blocked)
                 break
             remaining = blocked
+    if idx is not None:
+        idx.close()
     if done_path is not None:
         counts: dict[Path, int] = {}
         for src, _, st in plan:
@@ -321,7 +358,7 @@ def _rename_with_sidecars(src: Path, dst: Path, log, stats: dict[str, int]) -> N
             stats["변경"] += 1
 
 
-def undo(log_path: Path) -> dict[str, int]:
+def undo(log_path: Path, index_path: Path | None = None) -> dict[str, int]:
     """되돌리기 기록을 거꾸로 따라가며 원래 이름으로 복구."""
     entries = []
     with open(log_path, encoding="utf-8") as f:
@@ -332,13 +369,18 @@ def undo(log_path: Path) -> dict[str, int]:
                 if "from" in e:
                     entries.append(e)
     stats = {"복구": 0, "건너뜀": 0}
+    idx = FileIndex(index_path) if index_path is not None else None
     for e in reversed(entries):
         a, b = Path(e["to"]), Path(e["from"])
         if a.exists() and not b.exists():
             os.rename(a, b)
+            if idx is not None:
+                idx.move(a, b)
             stats["복구"] += 1
         else:
             stats["건너뜀"] += 1
+    if idx is not None:
+        idx.close()
     done = log_path.with_suffix(log_path.suffix + ".undone")
     log_path.rename(done)
     return stats

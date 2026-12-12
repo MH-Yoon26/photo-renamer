@@ -1,9 +1,10 @@
 """이름 정리가 끝난 폴더를 구글 드라이브(Google Drive for desktop의 G: 드라이브)로 복사.
 
 드라이브 구조 (구글 드라이브 정리와 합의, 2026-12-12):
-    내 드라이브\미디어\2004\ ... 2026\, 날짜 미상\
-사진과 동영상을 한 폴더에, 연도는 새 파일명 앞의 날짜(YYYY-MM-DD_...)로 정한다.
-연도 폴더는 이 명령이 만든다 (드라이브 쪽은 '미디어' 폴더만 있으면 됨).
+    내 드라이브\미디어\<연도>\<날짜>_<장소>\   예: 미디어\2003\2003-05-03_안면도\
+    장소를 모르면 미디어\<연도>\<날짜>\, 날짜도 모르면 미디어\날짜 미상\
+사진과 동영상을 한 폴더에. 날짜·장소는 적용 때 기록된 파일정보 색인(FileIndex)에서 읽고,
+색인에 없으면 파일명 앞의 날짜(YYYY-MM-DD_...)만 쓴다. 폴더는 이 명령이 만든다.
 
 완료 여부는 `적용`이 남기는 ~/PhotoRenamer/완료폴더.json을 본다.
 필요한 단계(기본: 시간장소, 인물, 상황)가 모두 기록된 폴더만 복사한다.
@@ -29,7 +30,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .naming import OUR_NAME, strip_counter, with_counter
+from .file_index import FileIndex
+from .naming import OUR_NAME, clean_part, strip_counter, with_counter
 from .planner import load_done
 
 DEFAULT_STAGES = ("시간장소", "인물", "상황")
@@ -42,6 +44,7 @@ class FolderJob:
     dst: Path
     files: list[Path] = field(default_factory=list)
     keep_folder: bool = False
+    dests: dict[Path, Path] = field(default_factory=dict)  # 파일 -> 대상 폴더
 
 
 def ready_folders(done: dict, stages: tuple[str, ...]) -> list[Path]:
@@ -49,25 +52,58 @@ def ready_folders(done: dict, stages: tuple[str, ...]) -> list[Path]:
     return sorted(Path(f) for f, rec in done.items() if all(s in rec for s in stages))
 
 
-def year_of(name: str) -> str:
-    stem = strip_counter(Path(name).stem)
-    return stem[:4] if OUR_NAME.match(stem) else UNDATED
+def folder_for(name: str, info: dict | None) -> Path:
+    """미디어 아래 상대 경로: 연도\날짜[_장소] 또는 날짜 미상."""
+    date = ""
+    if info and info.get("taken"):
+        date = info["taken"][:10]
+    else:
+        stem = strip_counter(Path(name).stem)
+        if OUR_NAME.match(stem):
+            date = stem[:10]
+    if not date:
+        return Path(UNDATED)
+    place = clean_part(info.get("place", "")) if info else ""
+    return Path(date[:4]) / (f"{date}_{place}" if place else date)
+
+
+def _lookup(index: FileIndex | None, f: Path, siblings: list[Path]) -> dict | None:
+    if index is None:
+        return None
+    info = index.get(f)
+    if info is None:  # 짝 파일(.xmp, .aae 등)은 같은 이름의 사진을 따라간다
+        for s in siblings:
+            if s != f and s.stem == f.stem and (info := index.get(s)):
+                break
+    return info
 
 
 def plan_upload(done_path: Path, target: Path, stages: tuple[str, ...] = DEFAULT_STAGES,
-                keep_folders: bool = False) -> list[FolderJob]:
-    """target = 미디어 폴더. 파일은 target\연도\ 로 (keep_folders면 target\연도\원래폴더이름\)."""
+                keep_folders: bool = False, index_path: Path | None = None) -> list[FolderJob]:
+    """target = 미디어 폴더. 파일은 target\연도\날짜_장소\ 로
+    (keep_folders면 그 안에 원래 폴더 이름을 한 단계 더)."""
+    index = FileIndex(index_path) if index_path is not None and index_path.exists() else None
     jobs = []
-    for folder in ready_folders(load_done(done_path), stages):
-        if not folder.is_dir():
-            continue
-        files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part"))
-        jobs.append(FolderJob(folder, target, files, keep_folders))
+    try:
+        for folder in ready_folders(load_done(done_path), stages):
+            if not folder.is_dir():
+                continue
+            files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part"))
+            job = FolderJob(folder, target, files, keep_folders)
+            for f in files:
+                d = target / folder_for(f.name, _lookup(index, f, files))
+                job.dests[f] = d / folder.name if keep_folders else d
+            jobs.append(job)
+    finally:
+        if index is not None:
+            index.close()
     return jobs
 
 
 def dest_dir(job: FolderJob, f: Path) -> Path:
-    d = job.dst / year_of(f.name)
+    if f in job.dests:
+        return job.dests[f]
+    d = job.dst / folder_for(f.name, None)
     return d / job.src.name if job.keep_folder else d
 
 
