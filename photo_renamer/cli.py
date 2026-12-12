@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .geocode import Geocoder
 from .metadata import ffprobe_path
-from .planner import apply_plan, build_plan, load_aliases, undo, write_plan
+from .planner import apply_plan, build_plan, load_aliases, load_family, undo, write_plan
 
 DATA_DIR = Path.home() / "PhotoRenamer"
 
@@ -39,7 +39,8 @@ def cmd_preview(args) -> int:
     geo = None if args.no_place else Geocoder(DATA_DIR / "장소캐시.sqlite3")
     rows = build_plan(root, place_lookup=geo.lookup if geo else None, limit=args.limit,
                       use_folder_names=not args.ignore_folder_names,
-                      aliases=load_aliases(DATA_DIR / "호칭표.csv"), progress=_progress)
+                      aliases=load_aliases(DATA_DIR / "호칭표.csv"),
+                      known_people=load_family(DATA_DIR / "가족.csv"), progress=_progress)
     if geo:
         geo.close()
     out = Path(args.out) if args.out else DATA_DIR / f"계획_{_stamp()}.csv"
@@ -65,7 +66,8 @@ def cmd_preview(args) -> int:
 def cmd_apply(args) -> int:
     plan = Path(args.plan)
     log = DATA_DIR / f"기록_{_stamp()}.jsonl"
-    stats = apply_plan(plan, log, progress=_progress, done_path=DATA_DIR / "완료폴더.json")
+    stats = apply_plan(plan, log, progress=_progress, done_path=DATA_DIR / "완료폴더.json",
+                       index_path=DATA_DIR / "파일정보.sqlite3")
     print(f"바꿈 {stats['변경']}, 건너뜀 {stats['건너뜀']}, 오류 {stats['오류']}")
     print("되돌리려면:")
     print(f'  python -m photo_renamer 되돌리기 "{log}"')
@@ -73,7 +75,7 @@ def cmd_apply(args) -> int:
 
 
 def cmd_undo(args) -> int:
-    stats = undo(Path(args.log))
+    stats = undo(Path(args.log), index_path=DATA_DIR / "파일정보.sqlite3")
     print(f"원래 이름으로 복구 {stats['복구']}, 건너뜀 {stats['건너뜀']}")
     return 0
 

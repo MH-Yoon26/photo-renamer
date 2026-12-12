@@ -222,3 +222,27 @@ def test_done_folders_recorded(tmp_path):
     data = load_done(done)
     assert list(data) == [str(ok)]
     assert data[str(ok)]["시간장소"]["파일수"] == 1
+
+
+def test_file_index_tracks_place_and_people(tmp_path):
+    from photo_renamer.file_index import FileIndex
+    d = tmp_path / "030503_민형_안면도"
+    d.mkdir()
+    make_jpeg(d / "a.jpg", "2003:05:03 10:00:00")
+    d2 = tmp_path / "030504_수하"   # 장소 없이 인물만 -> 파일명 세 번째 칸이 인물
+    d2.mkdir()
+    make_jpeg(d2 / "b.jpg", "2003:05:04 10:00:00")
+    plan = write_plan(build_plan(tmp_path, known_people={"민형", "수하"}), tmp_path / "plan.csv")
+    db = tmp_path / "idx.sqlite3"
+    log = tmp_path / "log.jsonl"
+    apply_plan(plan, log, index_path=db)
+    idx = FileIndex(db)
+    a = idx.get(d / "2003-05-03_1000_안면도_민형.jpg")
+    assert (a["place"], a["people"], a["taken"]) == ("안면도", "민형", "2003-05-03 10:00:00")
+    b = idx.get(d2 / "2003-05-04_1000_수하.jpg")
+    assert (b["place"], b["people"]) == ("", "수하")
+    idx.close()
+    undo(log, index_path=db)
+    idx = FileIndex(db)
+    assert idx.get(d / "a.jpg")["place"] == "안면도"
+    assert idx.get(d / "2003-05-03_1000_안면도_민형.jpg") is None
