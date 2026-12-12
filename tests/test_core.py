@@ -308,3 +308,23 @@ def test_people_fixed_order():
     order = ["민형", "경미", "수하", "예하"]
     assert merge_people([], ["수하", "경미"], order) == ["경미", "수하"]
     assert merge_people(["세형"], ["수하", "민형"], order) == ["민형", "수하", "세형"]
+
+
+def test_set_place_updates_index_and_folder(tmp_path):
+    import json as _json
+    from photo_renamer.file_index import FileIndex
+    from photo_renamer.place_set import set_place
+    d = tmp_path / "2007" / "2007-06-06"
+    d.mkdir(parents=True)
+    make_jpeg(d / "2007-06-06_0856.jpg", "2007:06:06 08:56:03")
+    db = tmp_path / "idx.sqlite3"
+    idx = FileIndex(db); idx.upsert(d / "2007-06-06_0856.jpg", taken="2007-06-06 08:56:03"); idx.close()
+    done = tmp_path / "done.json"
+    done.write_text(_json.dumps({str(d): {"시간장소": {}}}), encoding="utf-8")
+    st = set_place(d, "을왕리", db, done_path=done)
+    new = tmp_path / "2007" / "2007-06-06_을왕리"
+    assert st["장소기록"] == 1 and st["새폴더"] == str(new)
+    idx = FileIndex(db)
+    assert idx.get(new / "2007-06-06_0856.jpg")["place"] == "을왕리"
+    assert idx.get(new / "2007-06-06_0856.jpg")["taken"] == "2007-06-06 08:56:03"
+    assert list(_json.loads(done.read_text(encoding="utf-8"))) == [str(new)]

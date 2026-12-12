@@ -157,6 +157,19 @@ def cmd_people(args) -> int:
     return 0
 
 
+def cmd_set_place(args) -> int:
+    from .place_set import set_place
+
+    st = set_place(Path(args.folder), args.place, DATA_DIR / "파일정보.sqlite3",
+                   done_path=DATA_DIR / "완료폴더.json", rename_folder=not args.keep_folder,
+                   overwrite=args.overwrite)
+    print(f"장소 기록 {st['장소기록']}개, 이미 장소 있음 {st['이미있음']}개, 색인에 없던 파일 {st['색인없음']}개")
+    if st["새폴더"]:
+        print(f"폴더 이름 바꿈: {st['새폴더']}")
+    print("파일 이름에 반영하려면 인물 명령(또는 이름다시)을 실행하세요.")
+    return 0
+
+
 def cmd_undo(args) -> int:
     stats = undo(Path(args.log), index_path=DATA_DIR / "파일정보.sqlite3")
     print(f"원래 이름으로 복구 {stats['복구']}, 건너뜀 {stats['건너뜀']}")
@@ -222,6 +235,14 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("folder")
         sp.add_argument("--삭제", "--delete", dest="delete", action="store_true")
         sp.set_defaults(func=cmd_dedupe)
+    for name in ("장소지정", "set-place"):
+        sp = sub.add_parser(name, help="장소가 없는 폴더의 사진에 장소 넣기 (색인 + 날짜 폴더 이름)")
+        sp.add_argument("folder")
+        sp.add_argument("place")
+        sp.add_argument("--덮어쓰기", "--overwrite", dest="overwrite", action="store_true",
+                        help="이미 장소가 있는 사진도 바꾸기")
+        sp.add_argument("--폴더이름유지", "--keep-folder", dest="keep_folder", action="store_true")
+        sp.set_defaults(func=cmd_set_place)
     for name in ("되돌리기", "undo"):
         sp = sub.add_parser(name, help="기록 파일로 원래 이름 복구")
         sp.add_argument("log")
