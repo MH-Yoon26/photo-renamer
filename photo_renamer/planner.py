@@ -178,6 +178,44 @@ def build_plan(
             sidecars=_sidecars(path),
         ))
 
+    return resolve_names(rows)
+
+
+def load_aliases(path: Path) -> dict[str, str]:
+    """호칭 -> 이름 표 (CSV: 호칭,이름). 예: 아빠,윤OO"""
+    if not path.exists():
+        return {}
+    out: dict[str, str] = {}
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        for row in csv.reader(f):
+            if len(row) >= 2 and row[0].strip() and row[1].strip() and row[0].strip() != "호칭":
+                out[row[0].strip()] = row[1].strip()
+    return out
+
+
+def load_family(path: Path) -> set[str]:
+    """가족.csv (이름,관계,생일)의 이름 목록"""
+    if not path.exists():
+        return set()
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return {row["이름"].strip() for row in csv.DictReader(f) if (row.get("이름") or "").strip()}
+
+
+def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="", encoding="utf-8-sig") as f:  # 엑셀 호환
+        w = csv.writer(f)
+        w.writerow(PLAN_FIELDS)
+        for r in rows:
+            w.writerow([str(r.src), r.new_name, r.status, r.taken, r.time_source, r.camera_time,
+                        r.place, r.place_source, r.people, r.lat, r.lon])
+    return out
+
+
+
+def resolve_names(rows: list[PlanRow]) -> list[PlanRow]:
+    """같은 폴더 안 이름 충돌 처리: 이미 원하는 이름인 파일을 먼저 자리 잡게 하고
+    나머지는 " (2)" 등을 붙인다. status가 ""/"변경"/"유지"인 행의 new_name은 '원하는 이름'."""
     # 충돌 처리: 폴더별로, 이미 원하는 이름인 파일을 먼저 자리 잡게 한다.
     by_dir: dict[Path, list[PlanRow]] = {}
     for r in rows:
@@ -212,38 +250,6 @@ def build_plan(
             taken_names.add(r.new_name.lower())
             r.status = "유지" if r.new_name == r.src.name else "변경"
     return rows
-
-
-def load_aliases(path: Path) -> dict[str, str]:
-    """호칭 -> 이름 표 (CSV: 호칭,이름). 예: 아빠,윤OO"""
-    if not path.exists():
-        return {}
-    out: dict[str, str] = {}
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        for row in csv.reader(f):
-            if len(row) >= 2 and row[0].strip() and row[1].strip() and row[0].strip() != "호칭":
-                out[row[0].strip()] = row[1].strip()
-    return out
-
-
-def load_family(path: Path) -> set[str]:
-    """가족.csv (이름,관계,생일)의 이름 목록"""
-    if not path.exists():
-        return set()
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        return {row["이름"].strip() for row in csv.DictReader(f) if (row.get("이름") or "").strip()}
-
-
-def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
-    out.parent.mkdir(parents=True, exist_ok=True)
-    with open(out, "w", newline="", encoding="utf-8-sig") as f:  # 엑셀 호환
-        w = csv.writer(f)
-        w.writerow(PLAN_FIELDS)
-        for r in rows:
-            w.writerow([str(r.src), r.new_name, r.status, r.taken, r.time_source, r.camera_time,
-                        r.place, r.place_source, r.people, r.lat, r.lon])
-    return out
-
 
 def _fp(path: Path, orig_name: str, idx: FileIndex) -> dict[str, str]:
     """중복 검사용 지문. 이미 기록된 원래 이름은 유지(2·3단계에서 다시 바뀌어도)."""
