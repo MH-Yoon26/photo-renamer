@@ -3,6 +3,7 @@
   python -m photo_renamer 미리보기 "D:\\사진" --limit 100
   python -m photo_renamer 적용 "C:\\Users\\me\\PhotoRenamer\\계획_20261212_0930.csv"
   python -m photo_renamer 되돌리기 "C:\\Users\\me\\PhotoRenamer\\기록_20261212_0935.jsonl"
+  python -m photo_renamer 업로드 "G:\\내 드라이브\\미디어" --미리보기
 
 영어 명령(preview / apply / undo)도 같다.
 """
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from .geocode import Geocoder
 from .metadata import ffprobe_path
+from .upload import DEFAULT_STAGES, dest_dir, plan_upload, run_upload, trash
 from .planner import apply_plan, build_plan, load_aliases, load_family, undo, write_plan
 
 DATA_DIR = Path.home() / "PhotoRenamer"
@@ -160,6 +162,32 @@ def cmd_undo(args) -> int:
     return 0
 
 
+def cmd_upload(args) -> int:
+    stages = tuple(s.strip() for s in args.stages.split(",") if s.strip())
+    jobs = plan_upload(DATA_DIR / "완료폴더.json", Path(args.target), stages, args.keep_folders,
+                       index_path=DATA_DIR / "파일정보.sqlite3")
+    if not jobs:
+        print(f"올릴 폴더가 없어요 (필요한 단계: {', '.join(stages)}).")
+        return 0
+    for j in jobs:
+        years = sorted({str(dest_dir(j, f).relative_to(j.dst)) for f in j.files})
+        print(f"{j.src}  ->  {', '.join(years) or '-'}  ({len(j.files)}개)")
+    if args.dry_run:
+        print(f"미리보기: 폴더 {len(jobs)}개, 파일 {sum(len(j.files) for j in jobs)}개. 실제로 복사하려면 --미리보기를 빼세요.")
+        return 0
+    stats = run_upload(jobs, DATA_DIR / "업로드기록.json", progress=_progress,
+                       hash_path=DATA_DIR / "업로드해시.json",
+                       delete_source=trash if args.delete_source else None,
+                       index_path=DATA_DIR / "파일정보.sqlite3")
+    print(f"복사 {stats['복사']}, 중복이라 건너뜀 {stats['중복']}, 오류 {stats['오류']}, 끝난 폴더 {stats['폴더']}/{len(jobs)}")
+    if args.delete_source:
+        print(f"올라간 것을 확인하고 원본을 휴지통으로 보냄: {stats['원본삭제']}개")
+    for f in stats["문제파일"]:
+        print("  확인 필요:", f)
+    print("구글 드라이브 앱이 G: 드라이브의 새 파일을 자동으로 올립니다.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -196,6 +224,19 @@ def main(argv: list[str] | None = None) -> int:
         sp = sub.add_parser(name, help="기록 파일로 원래 이름 복구")
         sp.add_argument("log")
         sp.set_defaults(func=cmd_undo)
+
+    for name in ("업로드", "upload"):
+        sp = sub.add_parser(name, help="이름 정리가 끝난 폴더를 구글 드라이브(G:) 폴더로 복사")
+        sp.add_argument("target", help="미디어 폴더, 예: \"G:\\내 드라이브\\미디어\" (연도 폴더는 자동으로 만듦)")
+        sp.add_argument("--폴더유지", "--keep-folders", dest="keep_folders", action="store_true",
+                        help="연도 폴더 안에 원래 폴더 이름(예: 030503_민형_안면도)을 하나 더 만듦")
+        sp.add_argument("--단계", "--stages", dest="stages", default=",".join(DEFAULT_STAGES),
+                        help="완료로 볼 단계 (기본: 시간장소)")
+        sp.add_argument("--미리보기", "--dry-run", dest="dry_run", action="store_true",
+                        help="복사하지 않고 목록만 보기")
+        sp.add_argument("--원본삭제", "--delete-source", dest="delete_source", action="store_true",
+                        help="G:에 올라간 것이 확인된 파일만 원본을 휴지통으로 보냄")
+        sp.set_defaults(func=cmd_upload)
 
     args = p.parse_args(argv)
     return args.func(args)
