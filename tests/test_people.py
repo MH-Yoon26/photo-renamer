@@ -1,3 +1,8 @@
+import pytest
+
+pytest.importorskip("cv2")
+pytest.importorskip("onnxruntime")
+
 from datetime import date
 
 import numpy as np
