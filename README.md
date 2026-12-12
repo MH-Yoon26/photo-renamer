@@ -50,6 +50,14 @@ python -m photo_renamer 적용 "C:\Users\나\PhotoRenamer\계획_20261212_093000
 python -m photo_renamer 되돌리기 "C:\Users\나\PhotoRenamer\기록_20261212_093500.jsonl"
 ```
 
+폴더 이름의 호칭(아빠, 엄마 등)을 실제 이름으로 바꾸려면 `C:\Users\<이름>\PhotoRenamer\호칭표.csv`를 만들어 두세요.
+
+```
+호칭,이름
+아빠,홍길동
+엄마,김영희
+```
+
 계획·기록·장소 캐시는 `C:\Users\<이름>\PhotoRenamer\`에 저장됩니다.
 
 ## 구글 드라이브 사진

@@ -113,6 +113,7 @@ def build_plan(
     limit: int | None = None,
     workers: int = 8,
     use_folder_names: bool = True,
+    aliases: dict[str, str] | None = None,
     progress: Callable[[str, int, int], None] | None = None,
 ) -> list[PlanRow]:
     files = list(iter_media(root))
@@ -142,14 +143,15 @@ def build_plan(
             place, place_source = hint.place, "폴더이름"
         if progress and (i % 50 == 0 or i == total):
             progress("장소 찾기", i, total)
-        stem = build_stem(taken, place, hint.people)
+        people = [(aliases or {}).get(p, p) for p in hint.people]
+        stem = build_stem(taken, place, people)
         ext = path.suffix.lower()
         if ext == ".jpeg":
             ext = ".jpg"
         rows.append(PlanRow(
             src=path, new_name=stem + ext, status="",
             taken=taken.strftime("%Y-%m-%d %H:%M:%S"), time_source=source,
-            place=place, place_source=place_source, people=",".join(hint.people),
+            place=place, place_source=place_source, people=",".join(people),
             lat=f"{info.lat:.6f}" if info.lat is not None else "",
             lon=f"{info.lon:.6f}" if info.lon is not None else "",
             camera_time=info.taken_at.strftime("%Y-%m-%d %H:%M:%S") if source != info.time_source else "",
@@ -190,6 +192,18 @@ def build_plan(
             taken_names.add(r.new_name.lower())
             r.status = "유지" if r.new_name == r.src.name else "변경"
     return rows
+
+
+def load_aliases(path: Path) -> dict[str, str]:
+    """호칭 -> 이름 표 (CSV: 호칭,이름). 예: 아빠,윤OO"""
+    if not path.exists():
+        return {}
+    out: dict[str, str] = {}
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        for row in csv.reader(f):
+            if len(row) >= 2 and row[0].strip() and row[1].strip() and row[0].strip() != "호칭":
+                out[row[0].strip()] = row[1].strip()
+    return out
 
 
 def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:

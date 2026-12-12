@@ -189,3 +189,14 @@ def test_wrong_camera_clock_shifted_to_folder_date(tmp_path):
     assert rows["S2300040.JPG"].new_name == "2003-05-03_2327_안면도_아빠-엄마.jpg"
     assert rows["S2300021.jpg"].new_name == "2003-05-03_2151_안면도_아빠-엄마.jpg"
     assert rows["S2300021.jpg"].place_source == "폴더이름"
+
+
+def test_aliases_replace_folder_titles(tmp_path):
+    from photo_renamer.planner import load_aliases
+    d = tmp_path / "030503_아빠,엄마_안면도"
+    d.mkdir()
+    make_jpeg(d / "a.jpg", "2003:05:03 10:00:00")
+    table = tmp_path / "호칭표.csv"
+    table.write_text("호칭,이름\n아빠,윤철수\n엄마,김영희\n", encoding="utf-8-sig")
+    rows = build_plan(d, aliases=load_aliases(table))
+    assert rows[0].new_name == "2003-05-03_1000_안면도_윤철수-김영희.jpg"

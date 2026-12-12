@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .geocode import Geocoder
 from .metadata import ffprobe_path
-from .planner import apply_plan, build_plan, undo, write_plan
+from .planner import apply_plan, build_plan, load_aliases, undo, write_plan
 
 DATA_DIR = Path.home() / "PhotoRenamer"
 
@@ -38,7 +38,8 @@ def cmd_preview(args) -> int:
         print("참고: ffprobe가 없어 동영상은 파일명/수정시간으로만 날짜를 정해요. (README 참고)")
     geo = None if args.no_place else Geocoder(DATA_DIR / "장소캐시.sqlite3")
     rows = build_plan(root, place_lookup=geo.lookup if geo else None, limit=args.limit,
-                      use_folder_names=not args.ignore_folder_names, progress=_progress)
+                      use_folder_names=not args.ignore_folder_names,
+                      aliases=load_aliases(DATA_DIR / "호칭표.csv"), progress=_progress)
     if geo:
         geo.close()
     out = Path(args.out) if args.out else DATA_DIR / f"계획_{_stamp()}.csv"
