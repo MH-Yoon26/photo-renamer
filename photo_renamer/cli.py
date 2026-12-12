@@ -92,7 +92,8 @@ def cmd_upload(args) -> int:
     if args.dry_run:
         print(f"미리보기: 폴더 {len(jobs)}개, 파일 {sum(len(j.files) for j in jobs)}개. 실제로 복사하려면 --미리보기를 빼세요.")
         return 0
-    stats = run_upload(jobs, DATA_DIR / "업로드기록.json", progress=_progress)
+    stats = run_upload(jobs, DATA_DIR / "업로드기록.json", progress=_progress,
+                       hash_path=DATA_DIR / "업로드해시.json")
     print(f"복사 {stats['복사']}, 중복이라 건너뜀 {stats['중복']}, 오류 {stats['오류']}, 끝난 폴더 {stats['폴더']}/{len(jobs)}")
     for f in stats["문제파일"]:
         print("  확인 필요:", f)

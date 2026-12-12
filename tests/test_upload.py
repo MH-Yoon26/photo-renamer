@@ -55,3 +55,17 @@ def test_keep_folders_and_stage_option(tmp_path):
     assert plan_upload(done, media) == []
     run_upload(plan_upload(done, media, ("시간장소",), keep_folders=True))
     assert (media / "2003" / "030503_민형_안면도" / "2003-05-03_1430.jpg").exists()
+
+
+def test_same_content_different_name_is_skipped_across_runs(tmp_path):
+    done = tmp_path / "완료폴더.json"
+    hashes = tmp_path / "hash.json"
+    media = tmp_path / "미디어"
+    _folder(tmp_path / "H", "030503_아빠,엄마_안면도", {"2003-05-03_2120_안면도_민형.jpg": b"same"}, done)
+    assert run_upload(plan_upload(done, media), hash_path=hashes)["복사"] == 1
+    # 드라이브에서 받은 사본은 카메라 시계 그대로라 다른 이름·다른 연도
+    _folder(tmp_path / "D", "drive", {"2002-07-05_2120.jpg": b"same", "2002-07-05_2121.jpg": b"new"}, done)
+    stats = run_upload(plan_upload(done, media), hash_path=hashes)
+    assert stats["복사"] == 1 and stats["중복"] == 2  # H 사본(이름) + 드라이브 사본(내용)
+    assert not (media / "2002" / "2002-07-05_2120.jpg").exists()
+    assert (media / "2002" / "2002-07-05_2121.jpg").exists()

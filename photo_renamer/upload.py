@@ -10,14 +10,17 @@
 실제 업로드는 구글 드라이브 데스크톱 앱이 알아서 한다.
 
 - 원본은 절대 지우거나 바꾸지 않는다 (복사만).
-- 중복 건너뛰기: 대상 연도 폴더에 같은 이름(끝의 " (2)" 같은 번호는 무시)·같은 크기 파일이
-  있으면 같은 사진으로 보고 건너뛴다. 하드와 기존 드라이브에서 온 같은 사진이 두 번 올라가지 않고,
-  중간에 끊겨도 다시 실행하면 이어서 한다.
+- 중복 건너뛰기는 **내용**으로 한다: 올린 파일마다 SHA-256을 ~/PhotoRenamer/업로드해시.json에
+  기록하고, 내용이 같은 파일은 이름·연도가 달라도 건너뛴다. 같은 사진이 하드와 기존 드라이브에서
+  서로 다른 이름(폴더 이름 보정, 카메라 시계 오류 등)으로 와도 한 번만 올라간다.
+- 대상 연도 폴더에 같은 이름(끝의 " (2)" 번호 무시)·같은 크기 파일이 있어도 건너뛴다
+  (기록 저장 전에 끊긴 경우 이어하기용).
 - 같은 이름인데 크기가 다르면 다른 사진이므로 덮어쓰지 않고 " (2)" 같은 번호를 붙여 복사한다.
 - 복사는 임시 이름(.part)으로 한 뒤 바꿔서, 반쯤 복사된 파일이 올라가지 않게 한다.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -77,14 +80,43 @@ def _listing(dst_dir: Path, cache: dict) -> dict[str, int]:
     return cache[dst_dir]
 
 
-def _copy_one(src: Path, dst_dir: Path, cache: dict) -> str:
+def file_hash(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def load_hashes(path: Path | None) -> dict[str, str]:
+    """{sha256: 올린 위치}"""
+    if path is None:
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _copy_one(src: Path, dst_dir: Path, cache: dict, hashes: dict[str, str]) -> str:
     """'복사' / '중복'(같은 사진이 이미 있음)."""
+    digest = file_hash(src)
+    if digest in hashes:
+        return "중복"
     size = src.stat().st_size
     base = strip_counter(src.stem)
     existing = _listing(dst_dir, cache)
     for name, sz in existing.items():
         p = Path(name)
         if strip_counter(p.stem) == base and p.suffix.lower() == src.suffix.lower() and sz == size:
+            hashes[digest] = str(dst_dir / name)
             return "중복"
     dst_dir.mkdir(parents=True, exist_ok=True)
     n = 1
@@ -95,22 +127,25 @@ def _copy_one(src: Path, dst_dir: Path, cache: dict) -> str:
     shutil.copy2(src, tmp)
     os.replace(tmp, dst)
     existing[name] = size
+    hashes[digest] = str(dst)
     return "복사"
 
 
 def run_upload(jobs: list[FolderJob], log_path: Path | None = None,
-               progress: Callable[[str, int, int], None] | None = None) -> dict:
+               progress: Callable[[str, int, int], None] | None = None,
+               hash_path: Path | None = None) -> dict:
     stats = {"복사": 0, "중복": 0, "오류": 0, "폴더": 0}
     conflicts: list[str] = []
     total = sum(len(j.files) for j in jobs)
     cache: dict = {}
+    hashes = load_hashes(hash_path)
     i = 0
     for job in jobs:
         ok = True
         for f in job.files:
             i += 1
             try:
-                r = _copy_one(f, dest_dir(job, f), cache)
+                r = _copy_one(f, dest_dir(job, f), cache, hashes)
             except OSError as e:
                 r = "오류"
                 conflicts.append(f"{f} (오류: {e})")
@@ -119,6 +154,8 @@ def run_upload(jobs: list[FolderJob], log_path: Path | None = None,
                 ok = False
             if progress:
                 progress("업로드 복사", i, total)
+        if hash_path is not None:
+            _save_json(hash_path, hashes)
         if ok:
             stats["폴더"] += 1
             if log_path:
