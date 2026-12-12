@@ -32,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from .dedupe import to_trash as trash  # noqa: F401 (cli에서 사용)
 from .file_index import FileIndex
 from .naming import OUR_NAME, clean_part, strip_counter, with_counter
 from .planner import load_done
@@ -167,12 +168,6 @@ def _copy_one(src: Path, dst_dir: Path, cache: dict, hashes: dict[str, str]) -> 
     existing[name] = size
     hashes[digest] = str(dst)
     return "복사", digest
-
-
-def trash(p: Path) -> None:
-    """윈도우 휴지통으로 보내기 (되살릴 수 있게)."""
-    from send2trash import send2trash
-    send2trash(str(p))
 
 
 def _uploaded_copy(hashes: dict[str, str], digest: str, size: int) -> bool:
