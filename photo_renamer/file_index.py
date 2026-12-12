@@ -14,7 +14,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-FIELDS = ("taken", "place", "people", "situation")
+FIELDS = ("taken", "place", "people", "situation", "orig_name", "size", "sha256", "meta")
+_EXTRA = ("orig_name", "size", "sha256", "meta")
 
 
 def _key(path: Path | str) -> str:
@@ -31,11 +32,18 @@ class FileIndex:
             " key TEXT PRIMARY KEY, path TEXT, taken TEXT, place TEXT,"
             " people TEXT, situation TEXT, updated TEXT)"
         )
+        have = {r[1] for r in self._db.execute("PRAGMA table_info(files)")}
+        for col in _EXTRA:  # 중복 검사용 지문 (나중에 추가된 칸)
+            if col not in have:
+                self._db.execute(f"ALTER TABLE files ADD COLUMN {col} TEXT DEFAULT ''")
+        self._db.execute("CREATE INDEX IF NOT EXISTS ix_hash ON files(size, sha256)")
+        self._db.execute("CREATE INDEX IF NOT EXISTS ix_meta ON files(meta)")
 
     def get(self, path: Path | str) -> dict | None:
-        """{"path", "taken"(YYYY-MM-DD HH:MM:SS), "place", "people"(쉼표 구분), "situation"} 또는 None"""
+        """{"path", "taken"(YYYY-MM-DD HH:MM:SS), "place", "people"(쉼표 구분), "situation",
+        "orig_name", "size", "sha256", "meta"} 또는 None"""
         row = self._db.execute(
-            "SELECT path, taken, place, people, situation FROM files WHERE key=?", (_key(path),)
+            f"SELECT path, {', '.join(FIELDS)} FROM files WHERE key=?", (_key(path),)
         ).fetchone()
         if row is None:
             return None
@@ -44,10 +52,10 @@ class FileIndex:
     def upsert(self, path: Path | str, **fields: str) -> None:
         cur = self.get(path) or {}
         vals = {f: fields.get(f, cur.get(f, "")) or "" for f in FIELDS}
+        cols = ("key", "path") + FIELDS + ("updated",)
         self._db.execute(
-            "INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (_key(path), str(path), vals["taken"], vals["place"], vals["people"], vals["situation"],
-             datetime.now().isoformat(timespec="seconds")),
+            f"INSERT OR REPLACE INTO files ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+            (_key(path), str(path), *(vals[f] for f in FIELDS), datetime.now().isoformat(timespec="seconds")),
         )
 
     def move(self, old: Path | str, new: Path | str) -> None:
@@ -57,6 +65,21 @@ class FileIndex:
         self._db.execute("DELETE FROM files WHERE key=?", (_key(old),))
         info.pop("path")
         self.upsert(new, **info)
+
+    def find_by_hash(self, size: str, sha256: str) -> str | None:
+        row = self._db.execute(
+            "SELECT path FROM files WHERE size=? AND sha256=? LIMIT 1", (size, sha256)
+        ).fetchone()
+        return row[0] if row else None
+
+    def find_by_meta(self, meta: str, name: str) -> str | None:
+        """같은 촬영정보이면서 원래 이름 또는 현재 이름이 같은 파일"""
+        if not meta:
+            return None
+        for path, orig in self._db.execute("SELECT path, orig_name FROM files WHERE meta=?", (meta,)):
+            if name.lower() in {(orig or "").lower(), Path(path).name.lower()}:
+                return path
+        return None
 
     def commit(self) -> None:
         self._db.commit()

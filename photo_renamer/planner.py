@@ -234,6 +234,18 @@ def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
     return out
 
 
+def _fp(path: Path, orig_name: str, idx: FileIndex) -> dict[str, str]:
+    """중복 검사용 지문. 이미 기록된 원래 이름은 유지(2·3단계에서 다시 바뀌어도)."""
+    from .dedupe import fingerprint
+
+    cur = idx.get(path) or {}
+    try:
+        fp = fingerprint(path)
+    except OSError:
+        fp = {}
+    return {**fp, "orig_name": cur.get("orig_name") or orig_name}
+
+
 def _plan_infos(path: Path) -> dict[str, dict[str, str]]:
     with open(path, newline="", encoding="utf-8-sig") as f:
         return {row["원래경로"]: {"taken": row.get("촬영시간", ""), "place": row.get("장소", ""),
@@ -264,7 +276,7 @@ def apply_plan(plan_csv: Path, log_path: Path,
     if idx is not None:
         for src, _, st in plan:
             if st == "유지":
-                idx.upsert(src, **infos.get(str(src), {}))
+                idx.upsert(src, **infos.get(str(src), {}), **_fp(src, src.name, idx))
     log_path.parent.mkdir(parents=True, exist_ok=True)
     total = len(items)
     done_count = 0
@@ -288,7 +300,7 @@ def apply_plan(plan_csv: Path, log_path: Path,
                     failed_dirs.add(src.parent)
                 elif idx is not None:
                     idx.move(src, dst)
-                    idx.upsert(dst, **infos.get(str(src), {}))
+                    idx.upsert(dst, **infos.get(str(src), {}), **_fp(dst, src.name, idx))
                     if done_count % 200 == 0:
                         idx.commit()
                 done_count += 1
