@@ -224,10 +224,17 @@ def read_plan(path: Path) -> list[tuple[Path, str, str]]:
 
 
 def apply_plan(plan_csv: Path, log_path: Path,
-               progress: Callable[[str, int, int], None] | None = None) -> dict[str, int]:
-    """CSV 계획대로 이름을 바꾼다. 사용자가 CSV의 '새이름'을 고쳤다면 그것을 따른다."""
-    items = [(src, new, st) for src, new, st in read_plan(plan_csv) if st == "변경" and new and new != src.name]
+               progress: Callable[[str, int, int], None] | None = None,
+               done_path: Path | None = None, stage: str = "시간장소") -> dict[str, int]:
+    """CSV 계획대로 이름을 바꾼다. 사용자가 CSV의 '새이름'을 고쳤다면 그것을 따른다.
+
+    done_path를 주면, 폴더 안의 모든 대상 파일이 문제없이 끝난 폴더를
+    완료 목록(JSON)에 단계(stage)와 함께 기록한다.
+    """
+    plan = read_plan(plan_csv)
+    items = [(src, new, st) for src, new, st in plan if st == "변경" and new and new != src.name]
     stats = {"변경": 0, "건너뜀": 0, "오류": 0}
+    failed_dirs: set[Path] = {src.parent for src, _, st in plan if st == "오류"}
     log_path.parent.mkdir(parents=True, exist_ok=True)
     total = len(items)
     done_count = 0
@@ -240,19 +247,50 @@ def apply_plan(plan_csv: Path, log_path: Path,
                 dst = src.with_name(new)
                 if not src.exists() or Path(new).name != new:
                     stats["건너뜀"] += 1
+                    failed_dirs.add(src.parent)
                     continue
                 if dst.exists() and not _same_file(src, dst):
                     blocked.append((src, new, st))
                     continue
+                before = stats["변경"]
                 _rename_with_sidecars(src, dst, log, stats)
+                if stats["변경"] == before:
+                    failed_dirs.add(src.parent)
                 done_count += 1
                 if progress and (done_count % 100 == 0 or done_count == total):
                     progress("이름 바꾸기", done_count, total)
             if len(blocked) == len(remaining):
                 stats["건너뜀"] += len(blocked)
+                failed_dirs.update(b[0].parent for b in blocked)
                 break
             remaining = blocked
+    if done_path is not None:
+        counts: dict[Path, int] = {}
+        for src, _, st in plan:
+            counts[src.parent] = counts.get(src.parent, 0) + 1
+        for d, n in counts.items():
+            if d not in failed_dirs:
+                mark_done(done_path, d, stage, n)
     return stats
+
+
+def mark_done(done_path: Path, folder: Path, stage: str, file_count: int) -> None:
+    """완료 폴더 목록: {폴더경로: {단계: {"시각":..., "파일수":...}}}
+    업로드 등 다른 작업은 필요한 단계가 모두 있는 폴더만 골라 쓰면 된다."""
+    data = load_done(done_path)
+    entry = data.setdefault(str(folder), {})
+    entry[stage] = {"시각": datetime.now().isoformat(timespec="seconds"), "파일수": file_count}
+    done_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = done_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, done_path)
+
+
+def load_done(done_path: Path) -> dict:
+    try:
+        return json.loads(done_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def _rename_with_sidecars(src: Path, dst: Path, log, stats: dict[str, int]) -> None:

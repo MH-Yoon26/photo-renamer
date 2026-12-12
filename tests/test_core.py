@@ -207,3 +207,18 @@ def test_output_folder_skipped(tmp_path):
     make_jpeg(tmp_path / "Output" / "x.jpg", "2020:01:01 10:00:00")
     make_jpeg(tmp_path / "y.jpg", "2020:01:01 11:00:00")
     assert [r.src.name for r in build_plan(tmp_path)] == ["y.jpg"]
+
+
+def test_done_folders_recorded(tmp_path):
+    from photo_renamer.planner import load_done
+    ok = tmp_path / "ok"; bad = tmp_path / "bad"
+    ok.mkdir(); bad.mkdir()
+    make_jpeg(ok / "a.jpg", "2020:01:01 10:00:00")
+    make_jpeg(bad / "b.jpg", "2020:01:01 10:00:00")
+    plan = write_plan(build_plan(tmp_path), tmp_path / "plan.csv")
+    (bad / "b.jpg").unlink()  # 적용 전에 사라진 파일 -> 미완료
+    done = tmp_path / "done.json"
+    apply_plan(plan, tmp_path / "log.jsonl", done_path=done)
+    data = load_done(done)
+    assert list(data) == [str(ok)]
+    assert data[str(ok)]["시간장소"]["파일수"] == 1

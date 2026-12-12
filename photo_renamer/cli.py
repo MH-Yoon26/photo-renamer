@@ -65,7 +65,7 @@ def cmd_preview(args) -> int:
 def cmd_apply(args) -> int:
     plan = Path(args.plan)
     log = DATA_DIR / f"기록_{_stamp()}.jsonl"
-    stats = apply_plan(plan, log, progress=_progress)
+    stats = apply_plan(plan, log, progress=_progress, done_path=DATA_DIR / "완료폴더.json")
     print(f"바꿈 {stats['변경']}, 건너뜀 {stats['건너뜀']}, 오류 {stats['오류']}")
     print("되돌리려면:")
     print(f'  python -m photo_renamer 되돌리기 "{log}"')
