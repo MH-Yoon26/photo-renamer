@@ -246,3 +246,33 @@ def test_file_index_tracks_place_and_people(tmp_path):
     idx = FileIndex(db)
     assert idx.get(d / "a.jpg")["place"] == "안면도"
     assert idx.get(d / "2003-05-03_1000_안면도_민형.jpg") is None
+
+
+def test_dedupe_finds_already_processed(tmp_path):
+    import shutil as sh
+    from photo_renamer.dedupe import find_duplicates
+    from photo_renamer.file_index import FileIndex
+    done = tmp_path / "done"; done.mkdir()
+    make_jpeg(done / "S2300018.JPG", "2002:07:05 21:20:10")
+    make_jpeg(done / "S2300019.JPG", "2002:07:05 21:20:16")
+    db = tmp_path / "idx.sqlite3"
+    apply_plan(write_plan(build_plan(done), tmp_path / "p.csv"), tmp_path / "l.jsonl", index_path=db)
+
+    inbox = tmp_path / "inbox"; inbox.mkdir()
+    sh.copy(done / "2002-07-05_2120.jpg", inbox / "copy_of_renamed.jpg")     # 내용 동일
+    make_jpeg(inbox / "S2300019.JPG", "2002:07:05 21:20:16")                 # 같은 이름·촬영정보
+    # 사진 데이터 살짝 다르게 (내용 해시는 다름)
+    from PIL import Image
+    im = Image.open(inbox / "S2300019.JPG"); ex = im.getexif()
+    im2 = im.copy(); im2.putpixel((0, 0), (0, 0, 0)); im2.save(inbox / "S2300019.JPG", exif=ex)
+    im3 = im.copy(); im3.putpixel((1, 1), (9, 9, 9))
+    im3.save(inbox / "S2300019_other.JPG", exif=ex)                          # 이름·내용 다름 -> 새 파일
+    Image.new("RGB", (16, 16), "green").save(inbox / "new.jpg")
+    sh.copy(inbox / "new.jpg", inbox / "new_copy.jpg")                       # 폴더 안 사본
+
+    idx = FileIndex(db)
+    from photo_renamer.planner import iter_media
+    dups = {d.path.name: d.reason for d in find_duplicates(list(iter_media(inbox)), idx)}
+    assert dups == {"copy_of_renamed.jpg": "내용 동일",
+                    "S2300019.JPG": "이름·촬영정보 동일",
+                    "new_copy.jpg": "작업 폴더 안 사본"}

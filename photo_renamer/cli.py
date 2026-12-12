@@ -74,6 +74,38 @@ def cmd_apply(args) -> int:
     return 0
 
 
+def cmd_dedupe(args) -> int:
+    import csv
+
+    from .dedupe import find_duplicates, to_trash
+    from .file_index import FileIndex
+    from .planner import iter_media
+
+    root = Path(args.folder)
+    files = list(iter_media(root))
+    idx = FileIndex(DATA_DIR / "파일정보.sqlite3")
+    dups = find_duplicates(files, idx)
+    idx.close()
+    report = DATA_DIR / f"중복_{_stamp()}.csv"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    with open(report, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["파일", "이미 작업한 파일", "이유", "처리"])
+        for d in dups:
+            done = ""
+            if args.delete:
+                try:
+                    to_trash(d.path)
+                    done = "휴지통"
+                except Exception as e:  # noqa: BLE001
+                    done = f"실패: {e}"
+            w.writerow([str(d.path), d.same_as, d.reason, done])
+    print(f"파일 {len(files)}개 중 이미 작업한 파일 {len(dups)}개")
+    print("휴지통으로 보냈어요." if args.delete else "확인만 했어요. 지우려면 --삭제 를 붙이세요.")
+    print(f"목록: {report}")
+    return 0
+
+
 def cmd_undo(args) -> int:
     stats = undo(Path(args.log), index_path=DATA_DIR / "파일정보.sqlite3")
     print(f"원래 이름으로 복구 {stats['복구']}, 건너뜀 {stats['건너뜀']}")
@@ -99,6 +131,11 @@ def main(argv: list[str] | None = None) -> int:
         sp = sub.add_parser(name, help="계획 CSV대로 이름 바꾸기")
         sp.add_argument("plan")
         sp.set_defaults(func=cmd_apply)
+    for name in ("중복정리", "dedupe"):
+        sp = sub.add_parser(name, help="이미 작업한 사진 찾기 (--삭제: 휴지통으로)")
+        sp.add_argument("folder")
+        sp.add_argument("--삭제", "--delete", dest="delete", action="store_true")
+        sp.set_defaults(func=cmd_dedupe)
     for name in ("되돌리기", "undo"):
         sp = sub.add_parser(name, help="기록 파일로 원래 이름 복구")
         sp.add_argument("log")
