@@ -170,6 +170,9 @@ def test_parse_folder_name():
     h = parse_folder_name("2024-05-03 엄마, 지우")
     assert (h.day, h.people, h.place) == (date(2024, 5, 3), ["엄마", "지우"], "")
     assert parse_folder_name("편집후").day is None
+    h = parse_folder_name("[070609-안면도]")
+    assert (h.day, h.people, h.place) == (date(2007, 6, 9), [], "안면도")
+    assert parse_folder_name("[070602]").day == date(2007, 6, 2)
     assert parse_folder_name("2003").day is None
 
 
@@ -276,3 +279,13 @@ def test_dedupe_finds_already_processed(tmp_path):
     assert dups == {"copy_of_renamed.jpg": "내용 동일",
                     "S2300019.JPG": "이름·촬영정보 동일",
                     "new_copy.jpg": "작업 폴더 안 사본"}
+
+
+def test_subfolder_inherits_parent_hint(tmp_path):
+    d = tmp_path / "[070609-안면도]" / "세형"
+    d.mkdir(parents=True)
+    make_jpeg(d / "DSC_0001.JPG", "2007:06:09 15:00:00")
+    rows = build_plan(tmp_path)
+    assert rows[0].new_name == "2007-06-09_1500_안면도.jpg"
+    rows = build_plan(tmp_path, known_people={"세형"})
+    assert rows[0].new_name == "2007-06-09_1500_안면도_세형.jpg"

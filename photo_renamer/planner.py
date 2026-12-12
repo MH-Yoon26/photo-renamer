@@ -74,7 +74,16 @@ def _sidecars(p: Path) -> list[Path]:
 
 @lru_cache(maxsize=4096)
 def _hint(folder: Path) -> FolderHint:
-    return parse_folder_name(folder.name)
+    """폴더 이름 단서. 날짜 없는 하위 폴더(예: [070609-안면도]\세형)는
+    가장 가까운 날짜 있는 상위 폴더의 단서를 물려받는다."""
+    h = parse_folder_name(folder.name)
+    if h.day is not None:
+        return h
+    for parent in list(folder.parents)[:3]:
+        ph = parse_folder_name(parent.name)
+        if ph.day is not None:
+            return ph
+    return h
 
 
 def _apply_folder_dates(files: list[Path], infos: list[MediaInfo | None]) -> dict[Path, tuple[datetime, str]]:
@@ -141,6 +150,13 @@ def build_plan(
             rows.append(PlanRow(src=path, new_name=path.name, status="오류", time_source="none"))
             continue
         hint = _hint(path.parent) if use_folder_names else FolderHint()
+        own = parse_folder_name(path.parent.name)
+        if own.day is None and use_folder_names:
+            # 날짜 없는 하위 폴더 이름이 가족 이름이면 인물로 (예: [070609-안면도]\세형)
+            words = [w for w in re.split(r"[\s,]+", path.parent.name) if w]
+            if words and all(w in known for w in words):
+                hint = FolderHint(day=hint.day, people=list(dict.fromkeys(hint.people + words)),
+                                  place=hint.place)
         if hint.place and not hint.people:
             words = [w for w in re.split(r"[\s,]+", hint.place) if w]
             if words and all(w in known for w in words):  # "030504_수하" -> 장소 아니라 인물
