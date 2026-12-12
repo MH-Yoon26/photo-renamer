@@ -129,7 +129,8 @@ def cmd_upload(args) -> int:
         return 0
     stats = run_upload(jobs, DATA_DIR / "업로드기록.json", progress=_progress,
                        hash_path=DATA_DIR / "업로드해시.json",
-                       delete_source=trash if args.delete_source else None)
+                       delete_source=trash if args.delete_source else None,
+                       index_path=DATA_DIR / "파일정보.sqlite3")
     print(f"복사 {stats['복사']}, 중복이라 건너뜀 {stats['중복']}, 오류 {stats['오류']}, 끝난 폴더 {stats['폴더']}/{len(jobs)}")
     if args.delete_source:
         print(f"올라간 것을 확인하고 원본을 휴지통으로 보냄: {stats['원본삭제']}개")
@@ -174,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--폴더유지", "--keep-folders", dest="keep_folders", action="store_true",
                         help="연도 폴더 안에 원래 폴더 이름(예: 030503_민형_안면도)을 하나 더 만듦")
         sp.add_argument("--단계", "--stages", dest="stages", default=",".join(DEFAULT_STAGES),
-                        help="완료로 볼 단계 (기본: 시간장소,인물,상황)")
+                        help="완료로 볼 단계 (기본: 시간장소)")
         sp.add_argument("--미리보기", "--dry-run", dest="dry_run", action="store_true",
                         help="복사하지 않고 목록만 보기")
         sp.add_argument("--원본삭제", "--delete-source", dest="delete_source", action="store_true",

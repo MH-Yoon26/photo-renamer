@@ -37,7 +37,8 @@ from .file_index import FileIndex
 from .naming import OUR_NAME, clean_part, strip_counter, with_counter
 from .planner import load_done
 
-DEFAULT_STAGES = ("시간장소", "인물", "상황")
+# Yoon 결정 (2026-12-12): 시간장소만 끝나도 바로 올림. 인물·상황은 나중에 G:의 파일 이름에 덧붙임.
+DEFAULT_STAGES = ("시간장소",)
 UNDATED = "날짜 미상"
 
 
@@ -48,6 +49,7 @@ class FolderJob:
     files: list[Path] = field(default_factory=list)
     keep_folder: bool = False
     dests: dict[Path, Path] = field(default_factory=dict)  # 파일 -> 대상 폴더
+    infos: dict[Path, dict] = field(default_factory=dict)  # 파일 -> 파일정보 색인 값
 
 
 def ready_folders(done: dict, stages: tuple[str, ...]) -> list[Path]:
@@ -94,7 +96,10 @@ def plan_upload(done_path: Path, target: Path, stages: tuple[str, ...] = DEFAULT
             files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part"))
             job = FolderJob(folder, target, files, keep_folders)
             for f in files:
-                d = target / folder_for(f.name, _lookup(index, f, files))
+                info = _lookup(index, f, files)
+                if info is not None and index.get(f) is not None:
+                    job.infos[f] = info
+                d = target / folder_for(f.name, info)
                 job.dests[f] = d / folder.name if keep_folders else d
             jobs.append(job)
     finally:
@@ -193,12 +198,25 @@ def _remove_empty_dirs(root: Path) -> None:
 def run_upload(jobs: list[FolderJob], log_path: Path | None = None,
                progress: Callable[[str, int, int], None] | None = None,
                hash_path: Path | None = None,
-               delete_source: Callable[[Path], None] | None = None) -> dict:
+               delete_source: Callable[[Path], None] | None = None,
+               index_path: Path | None = None) -> dict:
+    """index_path가 있으면 복사한 G: 경로도 파일정보 색인에 추가 (원본 항목은 그대로 둠)."""
     stats = {"복사": 0, "중복": 0, "오류": 0, "폴더": 0, "원본삭제": 0}
     conflicts: list[str] = []
     total = sum(len(j.files) for j in jobs)
     cache: dict = {}
     hashes = load_hashes(hash_path)
+    index = FileIndex(index_path) if index_path is not None else None
+    try:
+        _run(jobs, log_path, progress, hash_path, delete_source, index, stats, conflicts, total, cache, hashes)
+    finally:
+        if index is not None:
+            index.close()
+    stats["문제파일"] = conflicts
+    return stats
+
+
+def _run(jobs, log_path, progress, hash_path, delete_source, index, stats, conflicts, total, cache, hashes):
     i = 0
     for job in jobs:
         ok = True
@@ -210,6 +228,9 @@ def run_upload(jobs: list[FolderJob], log_path: Path | None = None,
                 r = "오류"
                 conflicts.append(f"{f} (오류: {e})")
             stats[r] += 1
+            if r == "복사" and index is not None and f in job.infos:
+                info = {k: v for k, v in job.infos[f].items() if k != "path"}
+                index.upsert(hashes[digest], **info)  # G: 경로 추가 (원본 항목은 그대로)
             if r == "오류":
                 ok = False
             elif delete_source:
@@ -229,8 +250,8 @@ def run_upload(jobs: list[FolderJob], log_path: Path | None = None,
             stats["폴더"] += 1
             if log_path:
                 _record(log_path, job)
-    stats["문제파일"] = conflicts
-    return stats
+        if index is not None:
+            index.commit()
 
 
 def _record(log_path: Path, job: FolderJob) -> None:

@@ -22,7 +22,7 @@ def test_year_folders_and_only_fully_done(tmp_path):
     a = _folder(tmp_path / "H", "030503_민형_안면도",
                 {"2003-05-03_1430_안면도.jpg": b"a" * 10, "2003-05-03_1431_안면도.mp4": b"v" * 5,
                  "scan.jpg": b"s"}, done)
-    _folder(tmp_path / "H", "half", {"2004-01-01_0000.jpg": b"h"}, done, ("시간장소",))
+    _folder(tmp_path / "H", "half", {"2004-01-01_0000.jpg": b"h"}, done, ("인물",))
     media = tmp_path / "G" / "미디어"
     jobs = plan_upload(done, media)
     assert [j.src for j in jobs] == [a]
@@ -53,7 +53,7 @@ def test_keep_folders_and_stage_option(tmp_path):
     done = tmp_path / "완료폴더.json"
     _folder(tmp_path / "H", "030503_민형_안면도", {"2003-05-03_1430.jpg": b"a"}, done, ("시간장소",))
     media = tmp_path / "미디어"
-    assert plan_upload(done, media) == []
+    assert plan_upload(done, media, ALL) == []
     run_upload(plan_upload(done, media, ("시간장소",), keep_folders=True))
     assert (media / "2003" / "2003-05-03" / "030503_민형_안면도" / "2003-05-03_1430.jpg").exists()
 
@@ -85,12 +85,18 @@ def test_date_place_folders_from_file_index(tmp_path):
     idx.upsert(d / "2003-05-03_1900_민형.jpg", taken="2003-05-03 19:00:00", people="민형")
     idx.close()
     media = tmp_path / "미디어"
-    run_upload(plan_upload(done, media, index_path=db))
+    run_upload(plan_upload(done, media, index_path=db), index_path=db)
     y = media / "2003"
     assert sorted(p.name for p in (y / "2003-05-03_안면도").iterdir()) == [
         "2003-05-03_1000_안면도.jpg", "2003-05-03_1000_안면도.xmp"]  # 짝 파일도 함께
     assert (y / "2003-05-03_서산시" / "2003-05-03_1800_서산시.jpg").exists()
     assert (y / "2003-05-03" / "2003-05-03_1900_민형.jpg").exists()
+    idx = FileIndex(db)
+    g = idx.get(y / "2003-05-03_서산시" / "2003-05-03_1800_서산시.jpg")
+    assert g and g["place"] == "서산시" and g["taken"] == "2003-05-03 18:00:00"
+    assert idx.get(d / "2003-05-03_1800_서산시.jpg") is not None  # 원본 항목 유지
+    assert idx.get(y / "2003-05-03_안면도" / "2003-05-03_1000_안면도.xmp") is None  # 짝 파일은 색인 안 함
+    idx.close()
 
 
 def test_delete_source_after_verified_copy(tmp_path):
