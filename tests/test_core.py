@@ -328,3 +328,27 @@ def test_set_place_updates_index_and_folder(tmp_path):
     assert idx.get(new / "2007-06-06_0856.jpg")["place"] == "을왕리"
     assert idx.get(new / "2007-06-06_0856.jpg")["taken"] == "2007-06-06 08:56:03"
     assert list(_json.loads(done.read_text(encoding="utf-8"))) == [str(new)]
+
+
+def test_folder_names_photographer_and_situation():
+    from photo_renamer.folder_hints import parse_folder_name
+    known = frozenset({"세형", "수하", "경미"})
+    h = parse_folder_name("[070609-안면도-세형이 찍은 사진]", known)
+    assert (h.day, h.place, h.people, h.photographer, h.situation) == (date(2007, 6, 9), "안면도", [], "세형", "")
+    h = parse_folder_name("[070626_물병하나 놀이]", known)
+    assert (h.place, h.situation) == ("", "물병하나 놀이")
+    h = parse_folder_name("[070610-가족농장]", known)
+    assert (h.place, h.situation) == ("가족농장", "")
+    h = parse_folder_name("20070630", known)
+    assert h.day == date(2007, 6, 30)
+    h = parse_folder_name("070701_수하_에버랜드", known)
+    assert (h.people, h.place) == (["수하"], "에버랜드")
+    h = parse_folder_name("030503_아빠,엄마_안면도", known)
+    assert (h.people, h.place) == (["아빠", "엄마"], "안면도")
+
+
+def test_situation_from_folder_in_name(tmp_path):
+    d = tmp_path / "[070626_물병하나 놀이]"
+    d.mkdir()
+    make_jpeg(d / "a.jpg", "2007:06:26 10:00:00")
+    assert build_plan(d)[0].new_name == "2007-06-26_1000_물병하나놀이.jpg"

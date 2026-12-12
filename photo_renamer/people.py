@@ -258,7 +258,7 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
         rows.append(PlanRow(src=p, new_name=stem + ext, status="",
                             taken=taken.strftime("%Y-%m-%d %H:%M:%S") if taken else "",
                             time_source="색인" if info else "", place=(info or {}).get("place", ""),
-                            people=",".join(people)))
+                            people=",".join(people), situation=(info or {}).get("situation", "")))
         if progress and (i % 20 == 0 or i == len(files)):
             progress("얼굴 인식", i, len(files))
         if i % 200 == 0:

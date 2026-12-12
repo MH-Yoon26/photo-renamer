@@ -25,7 +25,8 @@ SIDECAR_EXTS = (".xmp", ".aae", ".XMP", ".AAE")
 # 대소문자 구분 없이 비교. "output"은 Yoon님이 예전에 편집본만 모아 둔 폴더라 제외.
 SKIP_DIRS = {"$recycle.bin", "system volume information", ".thumbnails", "@eadir", ".trash", "output"}
 
-PLAN_FIELDS = ["원래경로", "새이름", "상태", "촬영시간", "시간출처", "카메라기록시간", "장소", "장소출처", "인물", "위도", "경도"]
+PLAN_FIELDS = ["원래경로", "새이름", "상태", "촬영시간", "시간출처", "카메라기록시간", "장소", "장소출처", "인물", "상황",
+               "위도", "경도"]
 
 
 @dataclass
@@ -40,6 +41,7 @@ class PlanRow:
     lon: str = ""
     place_source: str = ""
     people: str = ""
+    situation: str = ""
     camera_time: str = ""
     sidecars: list[Path] = field(default_factory=list)
 
@@ -73,14 +75,14 @@ def _sidecars(p: Path) -> list[Path]:
 
 
 @lru_cache(maxsize=4096)
-def _hint(folder: Path) -> FolderHint:
+def _hint(folder: Path, known: frozenset[str] = frozenset()) -> FolderHint:
     """폴더 이름 단서. 날짜 없는 하위 폴더(예: [070609-안면도]\세형)는
     가장 가까운 날짜 있는 상위 폴더의 단서를 물려받는다."""
-    h = parse_folder_name(folder.name)
+    h = parse_folder_name(folder.name, known)
     if h.day is not None:
         return h
     for parent in list(folder.parents)[:3]:
-        ph = parse_folder_name(parent.name)
+        ph = parse_folder_name(parent.name, known)
         if ph.day is not None:
             return ph
     return h
@@ -149,7 +151,7 @@ def build_plan(
         if info is None or info.taken_at is None:
             rows.append(PlanRow(src=path, new_name=path.name, status="오류", time_source="none"))
             continue
-        hint = _hint(path.parent) if use_folder_names else FolderHint()
+        hint = _hint(path.parent, frozenset(known)) if use_folder_names else FolderHint()
         # 날짜 없는 하위 폴더(예: [070609-안면도]\세형)는 상위 폴더의 날짜·장소만 물려받는다.
         # 하위 폴더의 사람 이름은 '찍은 사람'이라서 인물로 넣지 않는다 (Yoon 확인).
         if hint.place and not hint.people:
@@ -164,14 +166,14 @@ def build_plan(
         if progress and (i % 50 == 0 or i == total):
             progress("장소 찾기", i, total)
         people = [(aliases or {}).get(p, p) for p in hint.people]
-        stem = build_stem(taken, place, people)
+        stem = build_stem(taken, place, people, hint.situation)
         ext = path.suffix.lower()
         if ext == ".jpeg":
             ext = ".jpg"
         rows.append(PlanRow(
             src=path, new_name=stem + ext, status="",
             taken=taken.strftime("%Y-%m-%d %H:%M:%S"), time_source=source,
-            place=place, place_source=place_source, people=",".join(people),
+            place=place, place_source=place_source, people=",".join(people), situation=hint.situation,
             lat=f"{info.lat:.6f}" if info.lat is not None else "",
             lon=f"{info.lon:.6f}" if info.lon is not None else "",
             camera_time=info.taken_at.strftime("%Y-%m-%d %H:%M:%S") if source != info.time_source else "",
@@ -208,7 +210,7 @@ def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
         w.writerow(PLAN_FIELDS)
         for r in rows:
             w.writerow([str(r.src), r.new_name, r.status, r.taken, r.time_source, r.camera_time,
-                        r.place, r.place_source, r.people, r.lat, r.lon])
+                        r.place, r.place_source, r.people, r.situation, r.lat, r.lon])
     return out
 
 
@@ -273,7 +275,7 @@ def _fp(path: Path, orig_name: str, idx: FileIndex) -> dict[str, str]:
 def _plan_infos(path: Path) -> dict[str, dict[str, str]]:
     with open(path, newline="", encoding="utf-8-sig") as f:
         return {row["원래경로"]: {"taken": row.get("촬영시간", ""), "place": row.get("장소", ""),
-                                 "people": row.get("인물", "")}
+                                 "people": row.get("인물", ""), "situation": row.get("상황", "")}
                 for row in csv.DictReader(f)}
 
 

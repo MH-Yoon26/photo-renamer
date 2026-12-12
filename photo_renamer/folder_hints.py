@@ -26,9 +26,18 @@ class FolderHint:
     day: date | None = None
     people: list[str] = field(default_factory=list)
     place: str = ""
+    situation: str = ""
+    photographer: str = ""
 
 
-def parse_folder_name(name: str) -> FolderHint:
+_TAKEN_BY = re.compile(r"^(.+?)\s*(?:이|가)?\s*찍은\s*(?:사진|것)?$")
+# 장소가 아니라 상황으로 볼 말 (예: 070626_물병하나 놀이)
+SITUATION_WORDS = ("놀이", "파티", "생일", "잔치", "산책", "운동회", "발표회", "공연", "졸업", "입학",
+                   "돌잔치", "백일", "결혼", "제사", "차례", "명절", "설날", "추석", "크리스마스", "소풍",
+                   "캠핑", "목욕", "식사", "외식", "놀기", "체험", "행사", "대회", "모임")
+
+
+def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset()) -> FolderHint:
     # "[070609-안면도]" 처럼 괄호로 감싼 이름도 허용
     name = name.strip()
     if name[:1] in "[(（【" and name[-1:] in "])）】":
@@ -46,15 +55,27 @@ def parse_folder_name(name: str) -> FolderHint:
     except ValueError:
         return FolderHint()
     rest = (m.group("rest") or "").strip()
-    parts = [p.strip() for p in rest.split("_") if p.strip()]
+    parts = [p.strip() for p in re.split(r"[_\-]+", rest) if p.strip()]
     people: list[str] = []
     place = ""
-    if len(parts) >= 2:
-        people = [p for p in _PEOPLE_SEP.split(parts[0]) if p]
-        place = " ".join(parts[1:])
-    elif len(parts) == 1:
-        if _PEOPLE_SEP.search(parts[0]):  # "아빠,엄마" 처럼 쉼표가 있으면 인물
-            people = [p for p in _PEOPLE_SEP.split(parts[0]) if p]
+    situation: list[str] = []
+    photographer = ""
+    for part in parts:
+        m = _TAKEN_BY.match(part)
+        if m:  # "세형이 찍은 사진" -> 찍은 사람 (인물 아님)
+            photographer = m.group(1)
+            continue
+        tokens = [t for t in _PEOPLE_SEP.split(part) if t]
+        words = [w for w in re.split(r"[\s,，、&+]+", part) if w]
+        if (len(tokens) > 1 and not people) or (words and all(w in known for w in words)):
+            people += [w for w in (words if all(w in known for w in words) else tokens) if w not in people]
+            continue
+        if any(k in part for k in SITUATION_WORDS):
+            situation.append(part)
+            continue
+        if not place:
+            place = part
         else:
-            place = parts[0]
-    return FolderHint(day=day, people=people, place=place)
+            situation.append(part)
+    return FolderHint(day=day, people=people, place=place, situation=" ".join(situation),
+                      photographer=photographer)
