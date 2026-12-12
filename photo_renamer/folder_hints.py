@@ -29,7 +29,11 @@ class FolderHint:
 
 
 def parse_folder_name(name: str) -> FolderHint:
-    m = _DATE_PREFIX.match(name.strip())
+    # "[070609-안면도]" 처럼 괄호로 감싼 이름도 허용
+    name = name.strip()
+    if name[:1] in "[(（【" and name[-1:] in "])）】":
+        name = name[1:-1].strip()
+    m = _DATE_PREFIX.match(name)
     if not m:
         return FolderHint()
     try:
