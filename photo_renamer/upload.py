@@ -159,7 +159,8 @@ def _copy_one(src: Path, dst_dir: Path, cache: dict, hashes: dict[str, str]) -> 
     existing = _listing(dst_dir, cache)
     for name, sz in existing.items():
         p = Path(name)
-        if strip_counter(p.stem) == base and p.suffix.lower() == src.suffix.lower() and sz == size:
+        if (strip_counter(p.stem) == base and p.suffix.lower() == src.suffix.lower() and sz == size
+                and file_hash(dst_dir / name) == digest):  # 연사처럼 이름·크기만 같은 다른 사진 구별
             hashes[digest] = str(dst_dir / name)
             return "중복", digest
     dst_dir.mkdir(parents=True, exist_ok=True)

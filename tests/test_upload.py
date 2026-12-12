@@ -129,3 +129,13 @@ def test_missing_upload_is_copied_again_before_delete(tmp_path):
     stats = run_upload(plan_upload(done, media), hash_path=hashes, delete_source=lambda p: p.unlink())
     assert stats["복사"] == 1 and stats["원본삭제"] == 1
     assert up.read_bytes() == b"aa"
+
+
+def test_burst_photos_same_name_and_size_are_not_duplicates(tmp_path):
+    done = tmp_path / "완료폴더.json"
+    media = tmp_path / "미디어"
+    d = _folder(tmp_path / "in", "a", {"2007-06-06_0856.jpg": b"aaaa", "2007-06-06_0856 (2).jpg": b"bbbb"}, done)
+    stats = run_upload(plan_upload(done, media), hash_path=tmp_path / "h.json", delete_source=lambda p: p.unlink())
+    assert stats["복사"] == 2 and stats["중복"] == 0 and stats["원본삭제"] == 2
+    out = media / "2007" / "2007-06-06"
+    assert sorted(p.read_bytes() for p in out.iterdir()) == [b"aaaa", b"bbbb"]
