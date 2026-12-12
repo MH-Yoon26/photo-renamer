@@ -2,7 +2,7 @@ from pathlib import Path
 
 from photo_renamer.file_index import FileIndex
 from photo_renamer.planner import mark_done
-from photo_renamer.upload import plan_upload, run_upload
+from photo_renamer.upload import UNDATED as UNDATED_DIR, plan_upload, run_upload
 
 ALL = ("시간장소", "인물", "상황")
 
@@ -139,3 +139,26 @@ def test_burst_photos_same_name_and_size_are_not_duplicates(tmp_path):
     assert stats["복사"] == 2 and stats["중복"] == 0 and stats["원본삭제"] == 2
     out = media / "2007" / "2007-06-06"
     assert sorted(p.read_bytes() for p in out.iterdir()) == [b"aaaa", b"bbbb"]
+
+
+def test_only_media_uploaded_and_junk_only_folders_removed(tmp_path):
+    done = tmp_path / "완료폴더.json"
+    media = tmp_path / "미디어"
+    inbox = tmp_path / "작업 전"
+    d = _folder(inbox, "[070609-안면도]", {"2007-06-09_1000.jpg": b"a", "desktop.ini": b"ini",
+                                          "Thumbs.db": b"t", "메모.txt": b"m"}, done)
+    sub = _folder(d, "세형", {"2007-06-09_1100.jpg": b"b", "desktop.ini": b"ini"}, done)
+    jobs = plan_upload(done, media)
+    assert sorted(f.name for j in jobs for f in j.files) == ["2007-06-09_1000.jpg", "2007-06-09_1100.jpg"]
+    stats = run_upload(jobs, delete_source=lambda p: p.unlink(), hash_path=tmp_path / "h.json")
+    assert stats["복사"] == 2 and not (media / UNDATED_DIR).exists()
+    assert not sub.exists()  # 사진 빠지고 desktop.ini만 남은 폴더는 정리
+    assert sorted(p.name for p in d.iterdir()) == ["Thumbs.db", "desktop.ini", "메모.txt"]  # 다른 파일 있으면 유지
+
+
+def test_parent_with_only_desktop_ini_removed_after_child(tmp_path):
+    done = tmp_path / "완료폴더.json"
+    d = _folder(tmp_path / "in", "[070609-안면도]", {"2007-06-09_1000.jpg": b"a", "desktop.ini": b"i"}, done)
+    _folder(d, "세형", {"2007-06-09_1100.jpg": b"b", "desktop.ini": b"i"}, done)
+    run_upload(plan_upload(done, tmp_path / "미디어"), delete_source=lambda p: p.unlink())
+    assert not d.exists() and (tmp_path / "in").exists()

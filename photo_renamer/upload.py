@@ -1,4 +1,4 @@
-"""이름 정리가 끝난 폴더를 구글 드라이브(Google Drive for desktop의 G: 드라이브)로 복사.
+r"""이름 정리가 끝난 폴더를 구글 드라이브(Google Drive for desktop의 G: 드라이브)로 복사.
 
 드라이브 구조 (구글 드라이브 정리와 합의, 2026-12-12):
     내 드라이브\미디어\<연도>\<날짜>_<장소>\   예: 미디어\2003\2003-05-03_안면도\
@@ -7,7 +7,7 @@
 색인에 없으면 파일명 앞의 날짜(YYYY-MM-DD_...)만 쓴다. 폴더는 이 명령이 만든다.
 
 완료 여부는 `적용`이 남기는 ~/PhotoRenamer/완료폴더.json을 본다.
-필요한 단계(기본: 시간장소, 인물, 상황)가 모두 기록된 폴더만 복사한다.
+필요한 단계(기본: 시간장소)가 기록된 폴더만 복사한다. 인물·상황은 나중에 G:의 파일 이름에 덧붙인다.
 실제 업로드는 구글 드라이브 데스크톱 앱이 알아서 한다.
 
 - 원본은 절대 지우거나 바꾸지 않는다 (복사만).
@@ -34,12 +34,25 @@ from typing import Callable
 
 from .dedupe import to_trash as trash  # noqa: F401 (cli에서 사용)
 from .file_index import FileIndex
+from .metadata import MEDIA_EXTS
 from .naming import OUR_NAME, clean_part, strip_counter, with_counter
 from .planner import load_done
 
 # Yoon 결정 (2026-12-12): 시간장소만 끝나도 바로 올림. 인물·상황은 나중에 G:의 파일 이름에 덧붙임.
 DEFAULT_STAGES = ("시간장소",)
 UNDATED = "날짜 미상"
+SIDECAR_EXTS = {".xmp", ".aae"}
+# 윈도우·맥이 폴더마다 만드는 파일: 올리지도, 하나하나 지우지도 않음 (폴더 정리 때만 함께 치움)
+JUNK_NAMES = {"desktop.ini", "thumbs.db", ".ds_store"}
+
+
+def upload_files(folder: Path) -> list[Path]:
+    """올릴 파일: 사진·동영상과 그 짝 파일(.xmp/.aae)만."""
+    files = [p for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")]
+    media = [p for p in files if p.suffix.lower() in MEDIA_EXTS]
+    stems = {p.stem.lower() for p in media} | {p.name.lower() for p in media}
+    side = [p for p in files if p.suffix.lower() in SIDECAR_EXTS and p.stem.lower() in stems]
+    return sorted(media + side)
 
 
 @dataclass
@@ -58,7 +71,7 @@ def ready_folders(done: dict, stages: tuple[str, ...]) -> list[Path]:
 
 
 def folder_for(name: str, info: dict | None) -> Path:
-    """미디어 아래 상대 경로: 연도\날짜[_장소] 또는 날짜 미상."""
+    r"""미디어 아래 상대 경로: 연도\날짜[_장소] 또는 날짜 미상."""
     date = ""
     if info and info.get("taken"):
         date = info["taken"][:10]
@@ -85,7 +98,7 @@ def _lookup(index: FileIndex | None, f: Path, siblings: list[Path]) -> dict | No
 
 def plan_upload(done_path: Path, target: Path, stages: tuple[str, ...] = DEFAULT_STAGES,
                 keep_folders: bool = False, index_path: Path | None = None) -> list[FolderJob]:
-    """target = 미디어 폴더. 파일은 target\연도\날짜_장소\ 로
+    r"""target = 미디어 폴더. 파일은 target\연도\날짜_장소\ 로
     (keep_folders면 그 안에 원래 폴더 이름을 한 단계 더)."""
     index = FileIndex(index_path) if index_path is not None and index_path.exists() else None
     jobs = []
@@ -93,7 +106,7 @@ def plan_upload(done_path: Path, target: Path, stages: tuple[str, ...] = DEFAULT
         for folder in ready_folders(load_done(done_path), stages):
             if not folder.is_dir():
                 continue
-            files = sorted(p for p in folder.iterdir() if p.is_file() and not p.name.endswith(".part"))
+            files = upload_files(folder)
             job = FolderJob(folder, target, files, keep_folders)
             for f in files:
                 info = _lookup(index, f, files)
@@ -187,10 +200,17 @@ def _uploaded_copy(hashes: dict[str, str], digest: str, size: int) -> bool:
         return False
 
 
-def _remove_empty_dirs(root: Path) -> None:
-    """root 아래(자신 포함)의 빈 폴더 지우기. 파일이 하나라도 있으면 그대로."""
-    for d in sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True) + [root]:
+def _remove_empty_dirs(root: Path, delete: Callable[[Path], None]) -> None:
+    """root 아래(자신 포함)에서 비었거나 desktop.ini 같은 시스템 파일만 남은 폴더 지우기.
+    사진·동영상이나 다른 파일이 하나라도 있으면 그대로 둔다."""
+    dirs = sorted((p for p in root.rglob("*") if p.is_dir()), key=lambda p: len(p.parts), reverse=True)
+    for d in dirs + [root]:
         try:
+            items = list(d.iterdir())
+            if any(p.is_dir() or p.name.lower() not in JUNK_NAMES for p in items):
+                continue
+            for p in items:
+                delete(p)
             d.rmdir()
         except OSError:
             pass
@@ -246,7 +266,11 @@ def _run(jobs, log_path, progress, hash_path, delete_source, index, stats, confl
         if hash_path is not None:
             _save_json(hash_path, hashes)
         if delete_source:
-            _remove_empty_dirs(job.src)
+            _remove_empty_dirs(job.src, delete_source)
+    if delete_source:  # 하위 폴더가 나중에 정리된 경우를 위해 깊은 폴더부터 한 번 더
+        for job in sorted(jobs, key=lambda j: len(j.src.parts), reverse=True):
+            if job.src.exists():
+                _remove_empty_dirs(job.src, delete_source)
         if ok:
             stats["폴더"] += 1
             if log_path:
