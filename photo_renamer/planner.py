@@ -20,7 +20,8 @@ from .metadata import MEDIA_EXTS, MediaInfo, read_media
 from .naming import OUR_NAME, build_stem, strip_counter, with_counter
 
 SIDECAR_EXTS = (".xmp", ".aae", ".XMP", ".AAE")
-SKIP_DIRS = {"$RECYCLE.BIN", "System Volume Information", ".thumbnails", "@eaDir", ".trash", ".Trash"}
+# 대소문자 구분 없이 비교. "output"은 Yoon님이 예전에 편집본만 모아 둔 폴더라 제외.
+SKIP_DIRS = {"$recycle.bin", "system volume information", ".thumbnails", "@eadir", ".trash", "output"}
 
 PLAN_FIELDS = ["원래경로", "새이름", "상태", "촬영시간", "시간출처", "카메라기록시간", "장소", "장소출처", "인물", "위도", "경도"]
 
@@ -43,7 +44,7 @@ class PlanRow:
 
 def iter_media(root: Path) -> Iterator[Path]:
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        dirnames[:] = sorted(d for d in dirnames if d.lower() not in SKIP_DIRS and not d.startswith("."))
         for f in sorted(filenames):
             if f.startswith("."):
                 continue

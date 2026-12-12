@@ -200,3 +200,10 @@ def test_aliases_replace_folder_titles(tmp_path):
     table.write_text("호칭,이름\n아빠,윤철수\n엄마,김영희\n", encoding="utf-8-sig")
     rows = build_plan(d, aliases=load_aliases(table))
     assert rows[0].new_name == "2003-05-03_1000_안면도_윤철수-김영희.jpg"
+
+
+def test_output_folder_skipped(tmp_path):
+    (tmp_path / "Output").mkdir()
+    make_jpeg(tmp_path / "Output" / "x.jpg", "2020:01:01 10:00:00")
+    make_jpeg(tmp_path / "y.jpg", "2020:01:01 11:00:00")
+    assert [r.src.name for r in build_plan(tmp_path)] == ["y.jpg"]
