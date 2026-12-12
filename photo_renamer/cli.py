@@ -37,19 +37,21 @@ def cmd_preview(args) -> int:
     if not ffprobe_path():
         print("참고: ffprobe가 없어 동영상은 파일명/수정시간으로만 날짜를 정해요. (README 참고)")
     geo = None if args.no_place else Geocoder(DATA_DIR / "장소캐시.sqlite3")
-    rows = build_plan(root, place_lookup=geo.lookup if geo else None, limit=args.limit, progress=_progress)
+    rows = build_plan(root, place_lookup=geo.lookup if geo else None, limit=args.limit,
+                      use_folder_names=not args.ignore_folder_names, progress=_progress)
     if geo:
         geo.close()
     out = Path(args.out) if args.out else DATA_DIR / f"계획_{_stamp()}.csv"
     write_plan(rows, out)
 
     status = Counter(r.status for r in rows)
-    source = Counter(r.time_source for r in rows if r.status != "오류")
+    source = Counter(r.time_source.split("+")[0] for r in rows if r.status != "오류")
     with_place = sum(1 for r in rows if r.place)
+    fixed = sum(1 for r in rows if "폴더날짜" in r.time_source)
     print(f"\n파일 {len(rows)}개: 바뀜 {status['변경']}, 그대로 {status['유지']}, 날짜 못 찾음 {status['오류']}")
     print(f"촬영시간 출처: 사진정보 {source['exif']}, 동영상정보 {source['video']}, "
           f"파일명 {source['filename']}, 파일수정시간 {source['mtime']}")
-    print(f"장소 붙음: {with_place}개")
+    print(f"장소 붙음: {with_place}개, 폴더 날짜로 보정: {fixed}개")
     print("\n예시:")
     for r in [r for r in rows if r.status == "변경"][:10]:
         print(f"  {r.src.name}  ->  {r.new_name}")
@@ -87,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--limit", type=int, help="앞에서부터 N개만 (시험용)")
         sp.add_argument("--out", help="계획 CSV 저장 위치")
         sp.add_argument("--no-place", action="store_true", help="장소 찾기 생략 (인터넷 사용 안 함)")
+        sp.add_argument("--ignore-folder-names", action="store_true",
+                        help="폴더 이름(예: 030503_아빠,엄마_안면도)의 날짜·인물·장소를 쓰지 않음")
         sp.set_defaults(func=cmd_preview)
     for name in ("적용", "apply"):
         sp = sub.add_parser(name, help="계획 CSV대로 이름 바꾸기")

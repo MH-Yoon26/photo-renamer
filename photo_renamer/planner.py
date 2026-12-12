@@ -10,17 +10,19 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
+from .folder_hints import FolderHint, parse_folder_name
 from .metadata import MEDIA_EXTS, MediaInfo, read_media
 from .naming import OUR_NAME, build_stem, strip_counter, with_counter
 
 SIDECAR_EXTS = (".xmp", ".aae", ".XMP", ".AAE")
 SKIP_DIRS = {"$RECYCLE.BIN", "System Volume Information", ".thumbnails", "@eaDir", ".trash", ".Trash"}
 
-PLAN_FIELDS = ["원래경로", "새이름", "상태", "촬영시간", "시간출처", "장소", "위도", "경도"]
+PLAN_FIELDS = ["원래경로", "새이름", "상태", "촬영시간", "시간출처", "카메라기록시간", "장소", "장소출처", "인물", "위도", "경도"]
 
 
 @dataclass
@@ -33,6 +35,9 @@ class PlanRow:
     place: str = ""
     lat: str = ""
     lon: str = ""
+    place_source: str = ""
+    people: str = ""
+    camera_time: str = ""
     sidecars: list[Path] = field(default_factory=list)
 
 
@@ -64,11 +69,50 @@ def _sidecars(p: Path) -> list[Path]:
     return out
 
 
+@lru_cache(maxsize=4096)
+def _hint(folder: Path) -> FolderHint:
+    return parse_folder_name(folder.name)
+
+
+def _apply_folder_dates(files: list[Path], infos: list[MediaInfo | None]) -> dict[Path, tuple[datetime, str]]:
+    """폴더 이름 날짜와 카메라 날짜가 하루 넘게 다르면 폴더 날짜를 따른다.
+
+    카메라 시계가 틀린 경우 폴더 전체가 같은 만큼 어긋나 있으므로, 가장 이른
+    카메라 날짜를 폴더 날짜에 맞추는 '일 단위 이동'을 폴더 전체에 적용한다.
+    (사진 사이의 순서와 시간 간격은 그대로 유지)
+    """
+    out: dict[Path, tuple[datetime, str]] = {}
+    by_dir: dict[Path, list[tuple[Path, MediaInfo]]] = {}
+    for p, info in zip(files, infos):
+        if info is not None and info.taken_at is not None:
+            by_dir.setdefault(p.parent, []).append((p, info))
+    for d, items in by_dir.items():
+        hint = _hint(d)
+        if hint.day is None:
+            continue
+        camera = [i for _, i in items if i.time_source in ("exif", "video")]
+        shift = timedelta(0)
+        if camera:
+            first = min(i.taken_at for i in camera).date()
+            last = max(i.taken_at for i in camera).date()
+            if not (first - timedelta(days=1) <= hint.day <= last + timedelta(days=1)):
+                shift = timedelta(days=(hint.day - first).days)
+        for p, info in items:
+            if info.time_source in ("exif", "video"):
+                if shift:
+                    out[p] = (info.taken_at + shift, info.time_source + "+폴더날짜")
+            elif abs((info.taken_at.date() - hint.day).days) > 1:
+                # 수정시간/파일명 날짜가 폴더와 다르면 날짜만 폴더 날짜로
+                out[p] = (datetime.combine(hint.day, info.taken_at.time()), info.time_source + "+폴더날짜")
+    return out
+
+
 def build_plan(
     root: Path,
     place_lookup: Callable[[float | None, float | None], str] | None = None,
     limit: int | None = None,
     workers: int = 8,
+    use_folder_names: bool = True,
     progress: Callable[[str, int, int], None] | None = None,
 ) -> list[PlanRow]:
     files = list(iter_media(root))
@@ -83,27 +127,32 @@ def build_plan(
             if progress and (i % 50 == 0 or i == total):
                 progress("메타데이터 읽기", i, total)
 
-    rows: list[PlanRow] = []
-    # 같은 폴더 안에서 이름이 겹치지 않게 관리 (기존 파일명 포함)
-    used: dict[Path, set[str]] = {}
+    adjusted = _apply_folder_dates(files, infos) if use_folder_names else {}
 
+    rows: list[PlanRow] = []
     for i, (path, info) in enumerate(zip(files, infos), 1):
         if info is None or info.taken_at is None:
             rows.append(PlanRow(src=path, new_name=path.name, status="오류", time_source="none"))
             continue
+        hint = _hint(path.parent) if use_folder_names else FolderHint()
+        taken, source = adjusted.get(path, (info.taken_at, info.time_source))
         place = place_lookup(info.lat, info.lon) if place_lookup else ""
+        place_source = "GPS" if place else ""
+        if not place and hint.place:
+            place, place_source = hint.place, "폴더이름"
         if progress and (i % 50 == 0 or i == total):
             progress("장소 찾기", i, total)
-        stem = build_stem(info.taken_at, place)
+        stem = build_stem(taken, place, hint.people)
         ext = path.suffix.lower()
         if ext == ".jpeg":
             ext = ".jpg"
         rows.append(PlanRow(
             src=path, new_name=stem + ext, status="",
-            taken=info.taken_at.strftime("%Y-%m-%d %H:%M:%S"), time_source=info.time_source,
-            place=place,
+            taken=taken.strftime("%Y-%m-%d %H:%M:%S"), time_source=source,
+            place=place, place_source=place_source, people=",".join(hint.people),
             lat=f"{info.lat:.6f}" if info.lat is not None else "",
             lon=f"{info.lon:.6f}" if info.lon is not None else "",
+            camera_time=info.taken_at.strftime("%Y-%m-%d %H:%M:%S") if source != info.time_source else "",
             sidecars=_sidecars(path),
         ))
 
@@ -149,7 +198,8 @@ def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
         w = csv.writer(f)
         w.writerow(PLAN_FIELDS)
         for r in rows:
-            w.writerow([str(r.src), r.new_name, r.status, r.taken, r.time_source, r.place, r.lat, r.lon])
+            w.writerow([str(r.src), r.new_name, r.status, r.taken, r.time_source, r.camera_time,
+                        r.place, r.place_source, r.people, r.lat, r.lon])
     return out
 
 

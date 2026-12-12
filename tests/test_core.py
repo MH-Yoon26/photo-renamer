@@ -155,3 +155,37 @@ def test_apply_chain_rename(tmp_path):
     stats = apply_plan(plan, tmp_path / "log.jsonl")
     assert stats["변경"] == 2
     assert sorted(os.listdir(root)) == ["2024-05-03_1430.jpg", "2024-06-01_1000.jpg"]
+
+
+# ------------------------------------------------------------------ 폴더 이름 단서
+from photo_renamer.folder_hints import parse_folder_name
+from datetime import date
+
+
+def test_parse_folder_name():
+    h = parse_folder_name("030503_아빠,엄마_안면도")
+    assert (h.day, h.people, h.place) == (date(2003, 5, 3), ["아빠", "엄마"], "안면도")
+    h = parse_folder_name("20240503_제주도")
+    assert (h.day, h.people, h.place) == (date(2024, 5, 3), [], "제주도")
+    h = parse_folder_name("2024-05-03 엄마, 지우")
+    assert (h.day, h.people, h.place) == (date(2024, 5, 3), ["엄마", "지우"], "")
+    assert parse_folder_name("편집후").day is None
+    assert parse_folder_name("2003").day is None
+
+
+def test_wrong_camera_clock_shifted_to_folder_date(tmp_path):
+    d = tmp_path / "030503_아빠,엄마_안면도"
+    d.mkdir()
+    make_jpeg(d / "S2300018.JPG", "2002:07:05 21:20:10")
+    make_jpeg(d / "S2300040.JPG", "2002:07:05 23:27:31")
+    make_jpeg(d / "S2300021.jpg")  # 편집하며 EXIF가 사라진 사진 -> 수정시간
+    from zoneinfo import ZoneInfo
+    ts = datetime(2003, 5, 3, 21, 51, 55, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+    os.utime(d / "S2300021.jpg", (ts, ts))
+    rows = {r.src.name: r for r in build_plan(d)}
+    assert rows["S2300018.JPG"].new_name == "2003-05-03_2120_안면도_아빠-엄마.jpg"
+    assert rows["S2300018.JPG"].time_source == "exif+폴더날짜"
+    assert rows["S2300018.JPG"].camera_time == "2002-07-05 21:20:10"
+    assert rows["S2300040.JPG"].new_name == "2003-05-03_2327_안면도_아빠-엄마.jpg"
+    assert rows["S2300021.jpg"].new_name == "2003-05-03_2151_안면도_아빠-엄마.jpg"
+    assert rows["S2300021.jpg"].place_source == "폴더이름"
