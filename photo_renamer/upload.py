@@ -267,16 +267,16 @@ def _run(jobs, log_path, progress, hash_path, delete_source, index, stats, confl
             _save_json(hash_path, hashes)
         if delete_source:
             _remove_empty_dirs(job.src, delete_source)
-    if delete_source:  # 하위 폴더가 나중에 정리된 경우를 위해 깊은 폴더부터 한 번 더
-        for job in sorted(jobs, key=lambda j: len(j.src.parts), reverse=True):
-            if job.src.exists():
-                _remove_empty_dirs(job.src, delete_source)
         if ok:
             stats["폴더"] += 1
             if log_path:
                 _record(log_path, job)
         if index is not None:
             index.commit()
+    if delete_source:  # 하위 폴더가 나중에 정리된 경우를 위해 깊은 폴더부터 한 번 더
+        for job in sorted(jobs, key=lambda j: len(j.src.parts), reverse=True):
+            if job.src.exists():
+                _remove_empty_dirs(job.src, delete_source)
 
 
 def _record(log_path: Path, job: FolderJob) -> None:
