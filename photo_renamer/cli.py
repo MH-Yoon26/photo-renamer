@@ -113,13 +113,13 @@ REGISTER_DIR = Path(r"H:\사진동영상 정리\얼굴등록")
 
 def cmd_people(args) -> int:
     from .file_index import FileIndex
-    from .people import FaceCache, build_gallery, build_people_plan, load_births
+    from .people import FaceCache, build_gallery, build_people_plan, load_births, load_family_order
     from .faces import FaceEngine
 
     aliases = load_aliases(DATA_DIR / "호칭표.csv")
     known = load_family(DATA_DIR / "가족.csv") | set(aliases.values())
     births = load_births(DATA_DIR / "가족.csv")
-    engine = FaceEngine(DATA_DIR / "models")
+    engine = FaceEngine(DATA_DIR / "models", cpu_only=args.cpu)
     print(f"얼굴 인식 장치: {', '.join(engine.providers)}")
     cache = FaceCache(DATA_DIR / "얼굴캐시.sqlite3")
 
@@ -134,7 +134,8 @@ def cmd_people(args) -> int:
         return 1
 
     idx = FileIndex(DATA_DIR / "파일정보.sqlite3")
-    rows = build_people_plan(Path(args.folder), engine, cache, g, idx, progress=_progress)
+    rows = build_people_plan(Path(args.folder), engine, cache, g, idx, progress=_progress,
+                             order=load_family_order(DATA_DIR / "가족.csv"))
     idx.close()
     cache.close()
     out = DATA_DIR / f"인물계획_{_stamp()}.csv"
@@ -214,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("folder")
         sp.add_argument("--등록", "--register", dest="register", help="얼굴등록 폴더 (기본: H:\\사진동영상 정리\\얼굴등록)")
         sp.add_argument("--적용", "--apply", dest="apply", action="store_true", help="미리보기 후 바로 적용")
+        sp.add_argument("--cpu", action="store_true", help="그래픽카드 대신 CPU만 사용")
         sp.set_defaults(func=cmd_people)
     for name in ("중복정리", "dedupe"):
         sp = sub.add_parser(name, help="이미 작업한 사진 찾기 (--삭제: 휴지통으로)")

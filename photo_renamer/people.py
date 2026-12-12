@@ -204,13 +204,26 @@ def people_in(path: Path, photo_day: date | None, engine: FaceEngine | None, cac
     return [n for n, _, _ in recognize(faces, photo_day, g)]
 
 
-def merge_people(existing: list[str], found: list[str]) -> list[str]:
-    return list(dict.fromkeys([*existing, *found]))
+def merge_people(existing: list[str], found: list[str], order: list[str] | None = None) -> list[str]:
+    """중복 없이 합치고, order(가족.csv 순서)가 있으면 그 순서로 정렬 (사진마다 같은 순서)."""
+    names = list(dict.fromkeys([*existing, *found]))
+    if order:
+        rank = {n: i for i, n in enumerate(order)}
+        names.sort(key=lambda n: rank.get(n, len(rank)))
+    return names
+
+
+def load_family_order(family_csv: Path) -> list[str]:
+    if not family_csv.exists():
+        return []
+    with open(family_csv, newline="", encoding="utf-8-sig") as f:
+        return [row["이름"].strip() for row in csv.DictReader(f) if (row.get("이름") or "").strip()]
 
 
 # ------------------------------------------------------------------ 이름 바꾸기 계획
 def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g: Gallery,
-                      index, progress: Callable[[str, int, int], None] | None = None):
+                      index, progress: Callable[[str, int, int], None] | None = None,
+                      order: list[str] | None = None):
     """폴더 안 사진에 인물을 덧붙이는 이름 변경 계획 (PlanRow 목록)."""
     from .naming import build_stem, strip_counter
     from .planner import PlanRow, iter_media, resolve_names
@@ -233,13 +246,13 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
         found = []
         if p.suffix.lower() in PHOTO_EXTS:
             found = people_in(p, taken.date() if taken else None, engine, cache, g)
-        people = merge_people(existing, found)
+        people = merge_people(existing, found, order)
         ext = p.suffix.lower().replace(".jpeg", ".jpg")
         if info and taken:
             stem = build_stem(taken, info.get("place", ""), people, info.get("situation", ""))
         else:  # 색인에 없는 파일: 지금 이름 뒤에 새 인물만 붙임
             stem = strip_counter(p.stem)
-            new = [n for n in found if n not in stem]
+            new = [n for n in merge_people([], found, order) if n not in stem]
             if new:
                 stem = f"{stem}_{'-'.join(new)}"
         rows.append(PlanRow(src=p, new_name=stem + ext, status="",

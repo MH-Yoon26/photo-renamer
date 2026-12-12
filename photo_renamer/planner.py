@@ -213,6 +213,11 @@ def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
 
 
 
+def _counter_of(stem: str) -> int:
+    m = re.search(r" \((\d+)\)$", stem)
+    return int(m.group(1)) if m else 1
+
+
 def resolve_names(rows: list[PlanRow]) -> list[PlanRow]:
     """같은 폴더 안 이름 충돌 처리: 이미 원하는 이름인 파일을 먼저 자리 잡게 하고
     나머지는 " (2)" 등을 붙인다. status가 ""/"변경"/"유지"인 행의 new_name은 '원하는 이름'."""
@@ -241,6 +246,8 @@ def resolve_names(rows: list[PlanRow]) -> list[PlanRow]:
                 taken_names.add(r.src.name.lower())
             else:
                 pending.append(r)
+        # 촬영 순서대로 (2), (3)... 을 매긴다. 시간이 같으면 지금 붙은 번호 순서.
+        pending.sort(key=lambda r: (r.taken, _counter_of(r.src.stem), r.src.name))
         for r in pending:
             want_stem, ext = Path(r.new_name).stem, Path(r.new_name).suffix
             n = 1

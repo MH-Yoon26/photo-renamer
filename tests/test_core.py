@@ -289,3 +289,22 @@ def test_subfolder_inherits_parent_hint(tmp_path):
     assert rows[0].new_name == "2007-06-09_1500_안면도.jpg"
     rows = build_plan(tmp_path, known_people={"세형"})
     assert rows[0].new_name == "2007-06-09_1500_안면도.jpg"  # 하위 폴더 이름 = 찍은 사람
+
+
+def test_counters_follow_shooting_order(tmp_path):
+    from photo_renamer.planner import PlanRow, resolve_names
+    d = tmp_path
+    for n in ["X (2).jpg", "X.jpg", "X (3).jpg"]:
+        (d / n).write_bytes(b"x")
+    rows = [PlanRow(src=d / "X (2).jpg", new_name="Y.jpg", status="", taken="2007-06-06 08:56:10"),
+            PlanRow(src=d / "X.jpg", new_name="Y.jpg", status="", taken="2007-06-06 08:56:03"),
+            PlanRow(src=d / "X (3).jpg", new_name="Y.jpg", status="", taken="2007-06-06 08:56:20")]
+    out = {r.src.name: r.new_name for r in resolve_names(rows)}
+    assert out == {"X.jpg": "Y.jpg", "X (2).jpg": "Y (2).jpg", "X (3).jpg": "Y (3).jpg"}
+
+
+def test_people_fixed_order():
+    from photo_renamer.people import merge_people
+    order = ["민형", "경미", "수하", "예하"]
+    assert merge_people([], ["수하", "경미"], order) == ["경미", "수하"]
+    assert merge_people(["세형"], ["수하", "민형"], order) == ["민형", "수하", "세형"]

@@ -97,18 +97,32 @@ def _nms(dets: np.ndarray, thresh: float) -> list[int]:
 
 
 class FaceEngine:
-    def __init__(self, model_dir: Path, det_size: int = 640):
-        model_dir = ensure_models(model_dir)
+    def __init__(self, model_dir: Path, det_size: int = 640, cpu_only: bool = False):
+        self.model_dir = ensure_models(model_dir)
+        self._load(["CPUExecutionProvider"] if cpu_only else _providers())
+        self.det_size = det_size
+        self._centers: dict = {}
+
+    def _load(self, prov: list[str]) -> None:
         opts = ort.SessionOptions()
         opts.log_severity_level = 3
-        prov = _providers()
-        self.det = ort.InferenceSession(str(model_dir / DET_FILE), opts, providers=prov)
-        self.rec = ort.InferenceSession(str(model_dir / REC_FILE), opts, providers=prov)
+        self.det = ort.InferenceSession(str(self.model_dir / DET_FILE), opts, providers=prov)
+        self.rec = ort.InferenceSession(str(self.model_dir / REC_FILE), opts, providers=prov)
         self.providers = self.det.get_providers()
-        self.det_size = det_size
         self._det_in = self.det.get_inputs()[0].name
         self._rec_in = self.rec.get_inputs()[0].name
-        self._centers: dict = {}
+
+    def _run(self, which: str, feeds: dict):
+        """그래픽카드(DirectML 등)에서 실패하면 CPU로 바꿔 다시 실행."""
+        try:
+            return getattr(self, which).run(None, feeds)
+        except Exception:
+            if self.providers == ["CPUExecutionProvider"]:
+                raise
+            print("\n그래픽카드 실행에 실패해서 CPU로 바꿔요.", flush=True)
+            self._load(["CPUExecutionProvider"])
+            key = self._det_in if which == "det" else self._rec_in
+            return getattr(self, which).run(None, {key: next(iter(feeds.values()))})
 
     # ------------------------------------------------------------ 얼굴 찾기
     def detect(self, img: np.ndarray, thresh: float = 0.5, min_size: int = 24) -> list[Face]:
@@ -119,7 +133,7 @@ class FaceEngine:
         canvas = np.zeros((S, S, 3), dtype=np.uint8)
         canvas[:nh, :nw] = cv2.resize(img, (nw, nh))
         blob = cv2.dnn.blobFromImage(canvas, 1.0 / 128, (S, S), (127.5, 127.5, 127.5), swapRB=True)
-        outs = self.det.run(None, {self._det_in: blob})
+        outs = self._run("det", {self._det_in: blob})
         boxes, kpss, scores = [], [], []
         for i, stride in enumerate((8, 16, 32)):
             sc = outs[i].reshape(-1)
@@ -161,7 +175,7 @@ class FaceEngine:
         blob = cv2.dnn.blobFromImages(crops, 1.0 / 127.5, (112, 112), (127.5, 127.5, 127.5), swapRB=True)
         embs = []
         for i in range(0, len(crops), 32):
-            embs.append(self.rec.run(None, {self._rec_in: blob[i:i + 32]})[0])
+            embs.append(self._run("rec", {self._rec_in: blob[i:i + 32]})[0])
         e = np.concatenate(embs)
         e /= np.linalg.norm(e, axis=1, keepdims=True) + 1e-9
         for f, v in zip(faces, e):
