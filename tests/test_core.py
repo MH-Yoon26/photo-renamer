@@ -288,4 +288,4 @@ def test_subfolder_inherits_parent_hint(tmp_path):
     rows = build_plan(tmp_path)
     assert rows[0].new_name == "2007-06-09_1500_안면도.jpg"
     rows = build_plan(tmp_path, known_people={"세형"})
-    assert rows[0].new_name == "2007-06-09_1500_안면도_세형.jpg"
+    assert rows[0].new_name == "2007-06-09_1500_안면도.jpg"  # 하위 폴더 이름 = 찍은 사람

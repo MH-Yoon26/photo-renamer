@@ -150,13 +150,8 @@ def build_plan(
             rows.append(PlanRow(src=path, new_name=path.name, status="오류", time_source="none"))
             continue
         hint = _hint(path.parent) if use_folder_names else FolderHint()
-        own = parse_folder_name(path.parent.name)
-        if own.day is None and use_folder_names:
-            # 날짜 없는 하위 폴더 이름이 가족 이름이면 인물로 (예: [070609-안면도]\세형)
-            words = [w for w in re.split(r"[\s,]+", path.parent.name) if w]
-            if words and all(w in known for w in words):
-                hint = FolderHint(day=hint.day, people=list(dict.fromkeys(hint.people + words)),
-                                  place=hint.place)
+        # 날짜 없는 하위 폴더(예: [070609-안면도]\세형)는 상위 폴더의 날짜·장소만 물려받는다.
+        # 하위 폴더의 사람 이름은 '찍은 사람'이라서 인물로 넣지 않는다 (Yoon 확인).
         if hint.place and not hint.people:
             words = [w for w in re.split(r"[\s,]+", hint.place) if w]
             if words and all(w in known for w in words):  # "030504_수하" -> 장소 아니라 인물
