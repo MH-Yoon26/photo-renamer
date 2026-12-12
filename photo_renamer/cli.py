@@ -3,6 +3,7 @@
   python -m photo_renamer 미리보기 "D:\\사진" --limit 100
   python -m photo_renamer 적용 "C:\\Users\\me\\PhotoRenamer\\계획_20261212_0930.csv"
   python -m photo_renamer 되돌리기 "C:\\Users\\me\\PhotoRenamer\\기록_20261212_0935.jsonl"
+  python -m photo_renamer 업로드 "G:\\내 드라이브\\사진" --기준 "H:\\사진" --미리보기
 
 영어 명령(preview / apply / undo)도 같다.
 """
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from .geocode import Geocoder
 from .metadata import ffprobe_path
+from .upload import DEFAULT_STAGES, plan_upload, run_upload
 from .planner import apply_plan, build_plan, load_aliases, undo, write_plan
 
 DATA_DIR = Path.home() / "PhotoRenamer"
@@ -78,6 +80,26 @@ def cmd_undo(args) -> int:
     return 0
 
 
+def cmd_upload(args) -> int:
+    stages = tuple(s.strip() for s in args.stages.split(",") if s.strip())
+    jobs = plan_upload(DATA_DIR / "완료폴더.json", Path(args.target),
+                       Path(args.base) if args.base else None, stages)
+    if not jobs:
+        print(f"올릴 폴더가 없어요 (필요한 단계: {', '.join(stages)}).")
+        return 0
+    for j in jobs:
+        print(f"{j.src}  ->  {j.dst}  ({len(j.files)}개)")
+    if args.dry_run:
+        print(f"미리보기: 폴더 {len(jobs)}개, 파일 {sum(len(j.files) for j in jobs)}개. 실제로 복사하려면 --미리보기를 빼세요.")
+        return 0
+    stats = run_upload(jobs, DATA_DIR / "업로드기록.json", progress=_progress)
+    print(f"복사 {stats['복사']}, 이미 있음 {stats['있음']}, 충돌 {stats['충돌']}, 오류 {stats['오류']}, 끝난 폴더 {stats['폴더']}/{len(jobs)}")
+    for f in stats["문제파일"]:
+        print("  확인 필요:", f)
+    print("구글 드라이브 앱이 G: 드라이브의 새 파일을 자동으로 올립니다.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -101,6 +123,17 @@ def main(argv: list[str] | None = None) -> int:
         sp = sub.add_parser(name, help="기록 파일로 원래 이름 복구")
         sp.add_argument("log")
         sp.set_defaults(func=cmd_undo)
+
+    for name in ("업로드", "upload"):
+        sp = sub.add_parser(name, help="이름 정리가 끝난 폴더를 구글 드라이브(G:) 폴더로 복사")
+        sp.add_argument("target", help="복사할 곳, 예: \"G:\\내 드라이브\\사진\"")
+        sp.add_argument("--기준", "--base", dest="base",
+                        help="이 폴더 아래의 하위 폴더 구조를 그대로 유지 (예: \"H:\\가사동 2025\\사진\\편집후\")")
+        sp.add_argument("--단계", "--stages", dest="stages", default=",".join(DEFAULT_STAGES),
+                        help="완료로 볼 단계 (기본: 시간장소,인물,상황)")
+        sp.add_argument("--미리보기", "--dry-run", dest="dry_run", action="store_true",
+                        help="복사하지 않고 목록만 보기")
+        sp.set_defaults(func=cmd_upload)
 
     args = p.parse_args(argv)
     return args.func(args)
