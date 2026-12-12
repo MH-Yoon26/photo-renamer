@@ -1,0 +1,105 @@
+"""명령줄 실행 (4단계에서 윈도우 화면 앱으로 감쌀 예정).
+
+  python -m photo_renamer 미리보기 "D:\\사진" --limit 100
+  python -m photo_renamer 적용 "C:\\Users\\me\\PhotoRenamer\\계획_20261212_0930.csv"
+  python -m photo_renamer 되돌리기 "C:\\Users\\me\\PhotoRenamer\\기록_20261212_0935.jsonl"
+
+영어 명령(preview / apply / undo)도 같다.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+from .geocode import Geocoder
+from .metadata import ffprobe_path
+from .planner import apply_plan, build_plan, undo, write_plan
+
+DATA_DIR = Path.home() / "PhotoRenamer"
+
+
+def _progress(stage: str, i: int, total: int) -> None:
+    print(f"\r{stage}: {i}/{total}", end="" if i < total else "\n", flush=True)
+
+
+def _stamp() -> str:
+    return datetime.now().strftime("%Y%m%d_%H%M%S")
+
+
+def cmd_preview(args) -> int:
+    root = Path(args.folder)
+    if not root.is_dir():
+        print(f"폴더를 찾을 수 없어요: {root}")
+        return 1
+    if not ffprobe_path():
+        print("참고: ffprobe가 없어 동영상은 파일명/수정시간으로만 날짜를 정해요. (README 참고)")
+    geo = None if args.no_place else Geocoder(DATA_DIR / "장소캐시.sqlite3")
+    rows = build_plan(root, place_lookup=geo.lookup if geo else None, limit=args.limit, progress=_progress)
+    if geo:
+        geo.close()
+    out = Path(args.out) if args.out else DATA_DIR / f"계획_{_stamp()}.csv"
+    write_plan(rows, out)
+
+    status = Counter(r.status for r in rows)
+    source = Counter(r.time_source for r in rows if r.status != "오류")
+    with_place = sum(1 for r in rows if r.place)
+    print(f"\n파일 {len(rows)}개: 바뀜 {status['변경']}, 그대로 {status['유지']}, 날짜 못 찾음 {status['오류']}")
+    print(f"촬영시간 출처: 사진정보 {source['exif']}, 동영상정보 {source['video']}, "
+          f"파일명 {source['filename']}, 파일수정시간 {source['mtime']}")
+    print(f"장소 붙음: {with_place}개")
+    print("\n예시:")
+    for r in [r for r in rows if r.status == "변경"][:10]:
+        print(f"  {r.src.name}  ->  {r.new_name}")
+    print(f"\n전체 미리보기: {out}")
+    print("엑셀로 열어 '새이름'을 고칠 수도 있어요. 괜찮으면 아래 명령으로 적용하세요:")
+    print(f'  python -m photo_renamer 적용 "{out}"')
+    return 0
+
+
+def cmd_apply(args) -> int:
+    plan = Path(args.plan)
+    log = DATA_DIR / f"기록_{_stamp()}.jsonl"
+    stats = apply_plan(plan, log, progress=_progress)
+    print(f"바꿈 {stats['변경']}, 건너뜀 {stats['건너뜀']}, 오류 {stats['오류']}")
+    print("되돌리려면:")
+    print(f'  python -m photo_renamer 되돌리기 "{log}"')
+    return 0
+
+
+def cmd_undo(args) -> int:
+    stats = undo(Path(args.log))
+    print(f"원래 이름으로 복구 {stats['복구']}, 건너뜀 {stats['건너뜀']}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    p = argparse.ArgumentParser(prog="photo_renamer", description="사진·동영상 파일명 정리")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    for name in ("미리보기", "preview"):
+        sp = sub.add_parser(name, help="이름 변경 계획 만들기 (파일은 바뀌지 않음)")
+        sp.add_argument("folder")
+        sp.add_argument("--limit", type=int, help="앞에서부터 N개만 (시험용)")
+        sp.add_argument("--out", help="계획 CSV 저장 위치")
+        sp.add_argument("--no-place", action="store_true", help="장소 찾기 생략 (인터넷 사용 안 함)")
+        sp.set_defaults(func=cmd_preview)
+    for name in ("적용", "apply"):
+        sp = sub.add_parser(name, help="계획 CSV대로 이름 바꾸기")
+        sp.add_argument("plan")
+        sp.set_defaults(func=cmd_apply)
+    for name in ("되돌리기", "undo"):
+        sp = sub.add_parser(name, help="기록 파일로 원래 이름 복구")
+        sp.add_argument("log")
+        sp.set_defaults(func=cmd_undo)
+
+    args = p.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

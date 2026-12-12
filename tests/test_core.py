@@ -1,0 +1,157 @@
+import os
+import shutil
+import subprocess
+from datetime import datetime
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from photo_renamer.geocode import Geocoder, format_address
+from photo_renamer.metadata import read_media, time_from_filename
+from photo_renamer.naming import build_stem
+from photo_renamer.planner import apply_plan, build_plan, undo, write_plan
+
+
+def _dms(deg: float):
+    d = int(deg)
+    m = int((deg - d) * 60)
+    s = round(((deg - d) * 60 - m) * 60, 4)
+    return (Fraction(d), Fraction(m), Fraction(s).limit_denominator(10000))
+
+
+def make_jpeg(path: Path, taken: str | None = None, gps: tuple[float, float] | None = None):
+    im = Image.new("RGB", (16, 16), "red")
+    exif = Image.Exif()
+    if taken:
+        exif.get_ifd(0x8769)[36867] = taken
+    if gps:
+        lat, lon = gps
+        g = exif.get_ifd(0x8825)
+        g[1] = "N" if lat >= 0 else "S"
+        g[2] = _dms(abs(lat))
+        g[3] = "E" if lon >= 0 else "W"
+        g[4] = _dms(abs(lon))
+    im.save(path, exif=exif)
+
+
+def make_video(path: Path, creation_utc: str, location: str | None = None):
+    cmd = ["ffmpeg", "-v", "quiet", "-y", "-f", "lavfi", "-i", "color=c=blue:s=32x32:d=0.2",
+           "-metadata", f"creation_time={creation_utc}"]
+    if location:
+        cmd += ["-metadata", f"location={location}"]
+    subprocess.run(cmd + [str(path)], check=True)
+
+
+class FakeGeo:
+    calls = 0
+
+    def __call__(self, lat, lon):
+        FakeGeo.calls += 1
+        if lat > 34:
+            return {"country_code": "kr", "city": "서울특별시", "borough": "종로구"}
+        return {"country_code": "kr", "city": "제주시", "province": "제주특별자치도"}
+
+
+# ------------------------------------------------------------------ 단위
+def test_format_address():
+    assert format_address({"country_code": "kr", "city": "서울특별시", "borough": "종로구"}) == "서울 종로구"
+    assert format_address({"country_code": "kr", "city": "제주시"}) == "제주시"
+    assert format_address({"country_code": "kr", "city": "수원시", "borough": "영통구"}) == "수원시 영통구"
+    assert format_address({"country_code": "kr", "county": "홍천군", "province": "강원특별자치도"}) == "홍천군"
+    assert format_address({"country_code": "kr", "city": "세종특별자치시"}) == "세종"
+    assert format_address({"country_code": "jp", "country": "일본", "city": "도쿄"}) == "일본 도쿄"
+
+
+def test_filename_time():
+    assert time_from_filename("IMG_20240503_143012") == datetime(2024, 5, 3, 14, 30, 12)
+    assert time_from_filename("KakaoTalk_20230101_090501234") == datetime(2023, 1, 1, 9, 5, 1)
+    assert time_from_filename("Screenshot 2022-07-08 21.04.33") == datetime(2022, 7, 8, 21, 4, 33)
+    assert time_from_filename("DSC01234") is None
+    assert time_from_filename("2024-05-03_1430_제주시 (2)") == datetime(2024, 5, 3, 14, 30)
+
+
+def test_build_stem_sanitizes():
+    s = build_stem(datetime(2024, 5, 3, 14, 30), "제주:시", ["엄마", "지우"], "바닷가 산책?")
+    assert s == "2024-05-03_1430_제주시_엄마-지우_바닷가산책"
+
+
+def test_read_photo_exif_and_gps(tmp_path):
+    p = tmp_path / "a.jpg"
+    make_jpeg(p, "2024:05:03 14:30:12", (33.4996, 126.5312))
+    info = read_media(p)
+    assert info.taken_at == datetime(2024, 5, 3, 14, 30, 12)
+    assert info.time_source == "exif"
+    assert info.lat == pytest.approx(33.4996, abs=1e-4)
+    assert info.lon == pytest.approx(126.5312, abs=1e-4)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg 없음")
+def test_read_video_utc_to_kst(tmp_path):
+    p = tmp_path / "v.mp4"
+    make_video(p, "2024-05-03T05:30:00Z", "+37.5735+126.9790/")
+    info = read_media(p)
+    assert info.taken_at == datetime(2024, 5, 3, 14, 30)  # UTC+9
+    assert info.time_source == "video"
+    assert info.lat == pytest.approx(37.5735)
+
+
+def test_geocoder_cache(tmp_path):
+    FakeGeo.calls = 0
+    g = Geocoder(tmp_path / "c.sqlite3", fetch=FakeGeo(), min_interval=0)
+    assert g.lookup(37.57351, 126.97901) == "서울 종로구"
+    assert g.lookup(37.57381, 126.97899) == "서울 종로구"  # 같은 100m 칸
+    assert FakeGeo.calls == 1
+    assert g.lookup(None, None) == ""
+
+
+# ------------------------------------------------------------------ 전체 흐름
+def test_preview_apply_undo(tmp_path):
+    root = tmp_path / "photos"
+    (root / "sub").mkdir(parents=True)
+    make_jpeg(root / "IMG_0001.JPG", "2024:05:03 14:30:12", (33.4996, 126.5312))
+    make_jpeg(root / "IMG_0002.jpg", "2024:05:03 14:30:40", (33.4996, 126.5312))  # 같은 분 -> (2)
+    (root / "IMG_0002.xmp").write_text("x")
+    make_jpeg(root / "sub" / "KakaoTalk_20230101_090501234.jpg")  # EXIF 없음 -> 파일명
+    make_jpeg(root / "sub" / "2022-01-01_1200.jpg", "2022:01:01 12:00:00")  # 이미 정리됨
+    (root / "notes.txt").write_text("skip me")
+
+    geo = Geocoder(tmp_path / "c.sqlite3", fetch=FakeGeo(), min_interval=0)
+    rows = build_plan(root, place_lookup=geo.lookup)
+    by = {r.src.name: r for r in rows}
+    assert len(rows) == 4
+    assert by["IMG_0001.JPG"].new_name == "2024-05-03_1430_제주시.jpg"
+    assert by["IMG_0002.jpg"].new_name == "2024-05-03_1430_제주시 (2).jpg"
+    assert by["KakaoTalk_20230101_090501234.jpg"].new_name == "2023-01-01_0905.jpg"
+    assert by["KakaoTalk_20230101_090501234.jpg"].time_source == "filename"
+    assert by["2022-01-01_1200.jpg"].status == "유지"
+
+    plan = write_plan(rows, tmp_path / "plan.csv")
+    log = tmp_path / "log.jsonl"
+    stats = apply_plan(plan, log)
+    assert stats["변경"] == 3
+    names = sorted(os.listdir(root))
+    assert "2024-05-03_1430_제주시.jpg" in names
+    assert "2024-05-03_1430_제주시 (2).xmp" in names  # 짝 파일도 같이
+
+    # 다시 미리보기 하면 모두 '유지'
+    again = build_plan(root, place_lookup=geo.lookup)
+    assert {r.status for r in again} == {"유지"}
+
+    stats = undo(log)
+    assert stats["복구"] == 4  # 사진 3 + xmp 1
+    assert sorted(os.listdir(root)) == ["IMG_0001.JPG", "IMG_0002.jpg", "IMG_0002.xmp", "notes.txt", "sub"]
+
+
+def test_apply_chain_rename(tmp_path):
+    """A가 B의 현재 이름을 원하고 B는 다른 이름으로 바뀌는 경우."""
+    root = tmp_path / "p"
+    root.mkdir()
+    make_jpeg(root / "2024-05-03_1430.jpg", "2024:06:01 10:00:00")  # 잘못 붙은 이름
+    make_jpeg(root / "x.jpg", "2024:05:03 14:30:00")
+    rows = build_plan(root)
+    plan = write_plan(rows, tmp_path / "plan.csv")
+    stats = apply_plan(plan, tmp_path / "log.jsonl")
+    assert stats["변경"] == 2
+    assert sorted(os.listdir(root)) == ["2024-05-03_1430.jpg", "2024-06-01_1000.jpg"]

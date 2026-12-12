@@ -1,0 +1,245 @@
+"""폴더 스캔 -> 이름 변경 계획(미리보기) -> 적용 -> 되돌리기.
+
+계획은 CSV(엑셀에서 열림)로 저장하고, 적용할 때마다 되돌리기 기록(JSONL)을
+한 줄씩 즉시 저장해서 중간에 꺼져도 되돌릴 수 있게 한다.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Iterable, Iterator
+
+from .metadata import MEDIA_EXTS, MediaInfo, read_media
+from .naming import OUR_NAME, build_stem, strip_counter, with_counter
+
+SIDECAR_EXTS = (".xmp", ".aae", ".XMP", ".AAE")
+SKIP_DIRS = {"$RECYCLE.BIN", "System Volume Information", ".thumbnails", "@eaDir", ".trash", ".Trash"}
+
+PLAN_FIELDS = ["원래경로", "새이름", "상태", "촬영시간", "시간출처", "장소", "위도", "경도"]
+
+
+@dataclass
+class PlanRow:
+    src: Path
+    new_name: str
+    status: str  # "변경" | "유지" | "오류"
+    taken: str = ""
+    time_source: str = ""
+    place: str = ""
+    lat: str = ""
+    lon: str = ""
+    sidecars: list[Path] = field(default_factory=list)
+
+
+def iter_media(root: Path) -> Iterator[Path]:
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+        for f in sorted(filenames):
+            if f.startswith("."):
+                continue
+            p = Path(dirpath) / f
+            if p.suffix.lower() in MEDIA_EXTS:
+                yield p
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
+def _sidecars(p: Path) -> list[Path]:
+    """같은 이름의 짝 파일(.xmp/.aae). 대소문자 구분 없는 Windows에서도 중복 없이."""
+    out: list[Path] = []
+    for ext in SIDECAR_EXTS:
+        for cand in (p.with_suffix(ext), Path(str(p) + ext)):
+            if cand.exists() and not any(_same_file(cand, o) for o in out):
+                out.append(cand)
+    return out
+
+
+def build_plan(
+    root: Path,
+    place_lookup: Callable[[float | None, float | None], str] | None = None,
+    limit: int | None = None,
+    workers: int = 8,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> list[PlanRow]:
+    files = list(iter_media(root))
+    if limit:
+        files = files[:limit]
+    total = len(files)
+
+    infos: list[MediaInfo | None] = []
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        for i, info in enumerate(ex.map(read_media, files), 1):
+            infos.append(info)
+            if progress and (i % 50 == 0 or i == total):
+                progress("메타데이터 읽기", i, total)
+
+    rows: list[PlanRow] = []
+    # 같은 폴더 안에서 이름이 겹치지 않게 관리 (기존 파일명 포함)
+    used: dict[Path, set[str]] = {}
+
+    for i, (path, info) in enumerate(zip(files, infos), 1):
+        if info is None or info.taken_at is None:
+            rows.append(PlanRow(src=path, new_name=path.name, status="오류", time_source="none"))
+            continue
+        place = place_lookup(info.lat, info.lon) if place_lookup else ""
+        if progress and (i % 50 == 0 or i == total):
+            progress("장소 찾기", i, total)
+        stem = build_stem(info.taken_at, place)
+        ext = path.suffix.lower()
+        if ext == ".jpeg":
+            ext = ".jpg"
+        rows.append(PlanRow(
+            src=path, new_name=stem + ext, status="",
+            taken=info.taken_at.strftime("%Y-%m-%d %H:%M:%S"), time_source=info.time_source,
+            place=place,
+            lat=f"{info.lat:.6f}" if info.lat is not None else "",
+            lon=f"{info.lon:.6f}" if info.lon is not None else "",
+            sidecars=_sidecars(path),
+        ))
+
+    # 충돌 처리: 폴더별로, 이미 원하는 이름인 파일을 먼저 자리 잡게 한다.
+    by_dir: dict[Path, list[PlanRow]] = {}
+    for r in rows:
+        by_dir.setdefault(r.src.parent, []).append(r)
+    for d, drows in by_dir.items():
+        planned_srcs = {r.src.name.lower() for r in drows}
+        try:
+            others = {n.lower() for n in os.listdir(d)} - planned_srcs
+        except OSError:
+            others = set()
+        taken_names = set(others)
+        for r in drows:
+            if r.status == "오류":
+                taken_names.add(r.src.name.lower())
+        pending = []
+        for r in drows:
+            if r.status == "오류":
+                continue
+            want_stem, ext = Path(r.new_name).stem, Path(r.new_name).suffix
+            cur_stem, cur_ext = r.src.stem, r.src.suffix.lower().replace(".jpeg", ".jpg")
+            if cur_ext == ext and strip_counter(cur_stem) == want_stem and r.src.name.lower() not in taken_names:
+                r.new_name, r.status = r.src.name, "유지"
+                taken_names.add(r.src.name.lower())
+            else:
+                pending.append(r)
+        for r in pending:
+            want_stem, ext = Path(r.new_name).stem, Path(r.new_name).suffix
+            n = 1
+            while with_counter(want_stem, n).lower() + ext in taken_names:
+                n += 1
+            r.new_name = with_counter(want_stem, n) + ext
+            taken_names.add(r.new_name.lower())
+            r.status = "유지" if r.new_name == r.src.name else "변경"
+    return rows
+
+
+def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="", encoding="utf-8-sig") as f:  # 엑셀 호환
+        w = csv.writer(f)
+        w.writerow(PLAN_FIELDS)
+        for r in rows:
+            w.writerow([str(r.src), r.new_name, r.status, r.taken, r.time_source, r.place, r.lat, r.lon])
+    return out
+
+
+def read_plan(path: Path) -> list[tuple[Path, str, str]]:
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        return [(Path(row["원래경로"]), row["새이름"], row["상태"]) for row in csv.DictReader(f)]
+
+
+def apply_plan(plan_csv: Path, log_path: Path,
+               progress: Callable[[str, int, int], None] | None = None) -> dict[str, int]:
+    """CSV 계획대로 이름을 바꾼다. 사용자가 CSV의 '새이름'을 고쳤다면 그것을 따른다."""
+    items = [(src, new, st) for src, new, st in read_plan(plan_csv) if st == "변경" and new and new != src.name]
+    stats = {"변경": 0, "건너뜀": 0, "오류": 0}
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    total = len(items)
+    done_count = 0
+    with open(log_path, "a", encoding="utf-8") as log:
+        # 다른 파일이 아직 차지한 이름이면 다음 회차에 다시 시도 (A->B, B->C 순서 문제)
+        remaining = items
+        while remaining:
+            blocked = []
+            for src, new, st in remaining:
+                dst = src.with_name(new)
+                if not src.exists() or Path(new).name != new:
+                    stats["건너뜀"] += 1
+                    continue
+                if dst.exists() and not _same_file(src, dst):
+                    blocked.append((src, new, st))
+                    continue
+                _rename_with_sidecars(src, dst, log, stats)
+                done_count += 1
+                if progress and (done_count % 100 == 0 or done_count == total):
+                    progress("이름 바꾸기", done_count, total)
+            if len(blocked) == len(remaining):
+                stats["건너뜀"] += len(blocked)
+                break
+            remaining = blocked
+    return stats
+
+
+def _rename_with_sidecars(src: Path, dst: Path, log, stats: dict[str, int]) -> None:
+    new = dst.name
+    moves = [(src, dst)]
+    for sc in _sidecars(src):
+        if sc.name == src.name + sc.suffix:  # IMG_1.jpg.xmp 형식
+            sdst = dst.with_name(new + sc.suffix)
+        else:  # IMG_1.xmp 형식
+            sdst = dst.with_name(Path(new).stem + sc.suffix)
+        if not sdst.exists():
+            moves.append((sc, sdst))
+    for a, b in moves:
+        try:
+            os.rename(a, b)
+        except OSError as e:
+            if a == src:
+                stats["오류"] += 1
+            log.write(json.dumps({"error": str(e), "src": str(a)}, ensure_ascii=False) + "\n")
+            if a == src:
+                return  # 본 파일이 실패하면 짝 파일도 건드리지 않음
+            continue
+        log.write(json.dumps({"from": str(a), "to": str(b),
+                              "at": datetime.now().isoformat(timespec="seconds")},
+                             ensure_ascii=False) + "\n")
+        log.flush()
+        if a == src:
+            stats["변경"] += 1
+
+
+def undo(log_path: Path) -> dict[str, int]:
+    """되돌리기 기록을 거꾸로 따라가며 원래 이름으로 복구."""
+    entries = []
+    with open(log_path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                e = json.loads(line)
+                if "from" in e:
+                    entries.append(e)
+    stats = {"복구": 0, "건너뜀": 0}
+    for e in reversed(entries):
+        a, b = Path(e["to"]), Path(e["from"])
+        if a.exists() and not b.exists():
+            os.rename(a, b)
+            stats["복구"] += 1
+        else:
+            stats["건너뜀"] += 1
+    done = log_path.with_suffix(log_path.suffix + ".undone")
+    log_path.rename(done)
+    return stats
+
+
+def is_our_name(stem: str) -> bool:
+    return bool(OUR_NAME.match(strip_counter(stem)))
