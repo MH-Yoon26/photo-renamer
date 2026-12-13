@@ -61,20 +61,26 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
     situation: list[str] = []
     photographer = ""
     for part in parts:
+        # "조정민(민형의 사촌동생)" 같은 괄호 설명은 지운다
+        part = re.sub(r"\s*[(（][^)）]*[)）]", "", part).strip()
+        if not part:
+            continue
         m = _TAKEN_BY.match(part)
         if m:  # "세형이 찍은 사진" -> 찍은 사람 (인물 아님)
             photographer = m.group(1)
             continue
         tokens = [t for t in _PEOPLE_SEP.split(part) if t]
         words = [w for w in re.split(r"[\s,，、&+]+", part) if w]
-        if (len(tokens) > 1 and not people) or (words and all(w in known for w in words)):
+        # 쉼표로 나뉜 조각이 모두 한 낱말일 때만 사람 목록 ("일산 탄현동 화석,개홍 집"은 장소)
+        name_list = len(tokens) > 1 and all(" " not in t or t in known for t in tokens)
+        if (name_list and not people) or (words and all(w in known for w in words)):
             people += [w for w in (words if all(w in known for w in words) else tokens) if w not in people]
             continue
         if any(k in part for k in SITUATION_WORDS):
             situation.append(part)
             continue
         if not place:
-            place = part
+            place = _PEOPLE_SEP.sub("·", part)
         else:
             situation.append(part)
     return FolderHint(day=day, people=people, place=place, situation=" ".join(situation),

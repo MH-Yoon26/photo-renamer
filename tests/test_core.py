@@ -352,3 +352,21 @@ def test_situation_from_folder_in_name(tmp_path):
     d.mkdir()
     make_jpeg(d / "a.jpg", "2007:06:26 10:00:00")
     assert build_plan(d)[0].new_name == "2007-06-26_1000_물병하나놀이.jpg"
+
+
+def test_folder_place_with_comma_and_notes():
+    from photo_renamer.folder_hints import parse_folder_name
+    k = frozenset({"수하", "화석", "개홍", "민상"})
+    h = parse_folder_name("070707_일산 탄현동 화석,개홍 집_민상 생일기념", k)
+    assert h.people == [] and h.place == "일산 탄현동 화석·개홍 집" and h.situation == "민상 생일기념"
+    h = parse_folder_name("070728_수하,조정민(민형의 사촌동생)", k)
+    assert h.people == ["수하", "조정민"]
+
+
+def test_birth_and_name_slots():
+    from datetime import date
+    from photo_renamer.people import name_slots, parse_birth
+    assert parse_birth("2004") == date(2004, 1, 1)
+    assert parse_birth("06년생") == date(2006, 1, 1)
+    assert parse_birth("2005-04-19") == date(2005, 4, 19)
+    assert name_slots("DSCF3853_수하,도영(베이비시터)", {"수하"}, {}) == ["수하", None]

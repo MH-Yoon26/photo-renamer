@@ -101,15 +101,46 @@ _SPLIT = re.compile(r"[_,\s，、&+]+")
 _POS = re.compile(r"\((?:왼쪽|오른쪽|가운데|중간|좌|우|left|right|center)\)", re.I)
 
 
-def names_in_filename(stem: str, known: set[str], aliases: dict[str, str]) -> list[str]:
-    stem = _POS.sub("", stem)
-    out = []
+_NOTE = re.compile(r"[(（][^)）]*[)）]")
+_HANGUL = re.compile(r"[가-힣]")
+
+
+def name_slots(stem: str, known: set[str], aliases: dict[str, str]) -> list[str | None]:
+    """등록 사진 파일명의 사람 자리를 왼쪽부터. 가족이 아닌 사람(예: 도영(베이비시터))은 None.
+
+    가족이 아닌 사람도 자리를 차지해야 얼굴과 이름 순서가 어긋나지 않는다.
+    카메라 번호(DSCF3853, IMG_0087)처럼 한글이 없는 조각은 사람으로 보지 않는다.
+    """
+    stem = _NOTE.sub("", _POS.sub("", stem))
+    out: list[str | None] = []
     for tok in _SPLIT.split(stem):
         tok = tok.strip()
+        if not tok:
+            continue
         name = aliases.get(tok, tok)
         if name in known:
             out.append(name)
+        elif _HANGUL.search(tok):
+            out.append(None)
     return out
+
+
+def names_in_filename(stem: str, known: set[str], aliases: dict[str, str]) -> list[str]:
+    return [n for n in name_slots(stem, known, aliases) if n]
+
+
+def parse_birth(text: str) -> date | None:
+    """2005-04-19, 2005-04, 2005, 05년 같은 생일. 연도만 알면 그해 1월 1일로."""
+    m = re.match(r"^\s*(\d{4}|\d{2})(?:년)?(?:[-./\s]*(\d{1,2})(?:월)?)?(?:[-./\s]*(\d{1,2})(?:일)?)?\s*(?:생)?\s*$", text)
+    if not m:
+        return None
+    y = int(m.group(1))
+    if y < 100:
+        y += 2000 if y <= date.today().year % 100 else 1900
+    try:
+        return date(y, int(m.group(2) or 1), int(m.group(3) or 1))
+    except ValueError:
+        return None
 
 
 def load_births(family_csv: Path) -> dict[str, date]:
@@ -120,10 +151,9 @@ def load_births(family_csv: Path) -> dict[str, date]:
         for row in csv.DictReader(f):
             b = (row.get("생일") or "").strip()
             if b:
-                try:
-                    out[row["이름"].strip()] = date.fromisoformat(b)
-                except ValueError:
-                    pass
+                d = parse_birth(b)
+                if d:
+                    out[row["이름"].strip()] = d
     return out
 
 
@@ -136,13 +166,13 @@ def build_gallery(register_dir: Path, engine: FaceEngine | None, cache: FaceCach
     for p in sorted(register_dir.rglob("*")):
         if not p.is_file() or p.suffix.lower() not in PHOTO_EXTS:
             continue
-        names = names_in_filename(p.stem, known, aliases)
+        names = name_slots(p.stem, known, aliases)
         # 사람별 하위 폴더 방식: 얼등록\수하\아무이름.jpg
-        if not names and p.parent != register_dir:
+        if not any(names) and p.parent != register_dir:
             n = aliases.get(p.parent.name, p.parent.name)
             if n in known:
                 names = [n]
-        if not names:
+        if not any(names):
             g.problems.append(f"{p.name}: 파일명에서 가족 이름을 찾지 못했어요")
             continue
         faces, new = faces_for(p, engine, cache)
@@ -155,6 +185,8 @@ def build_gallery(register_dir: Path, engine: FaceEngine | None, cache: FaceCach
         info = read_media(p)
         day = info.taken_at.date() if info and info.taken_at and info.time_source in ("exif", "video", "filename") else None
         for name, f in zip(names, chosen):
+            if name is None:  # 가족이 아닌 사람 자리
+                continue
             g.refs.append(Ref(name, f.emb, day, p.name))
     cache.commit()
     return g
