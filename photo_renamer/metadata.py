@@ -114,6 +114,19 @@ def ffprobe_path() -> str | None:
     return shutil.which("ffprobe")
 
 
+LOCAL_TIME_VIDEO_EXTS = {".k3g", ".3gp", ".3g2"}
+
+
+def _closer_to_mtime(path: Path, local: datetime, shifted: datetime) -> bool:
+    """기록 시간을 그대로 쓴 쪽이 파일 수정시간과 10분 안이고, 변환한 쪽은 아니면 True."""
+    try:
+        mtime = datetime.fromtimestamp(path.stat().st_mtime)
+    except OSError:
+        return False
+    near = lambda t: abs((t - mtime).total_seconds()) <= 600
+    return near(local) and not near(shifted)
+
+
 def read_video(path: Path, tz: ZoneInfo = DEFAULT_TZ) -> tuple[datetime | None, float | None, float | None]:
     exe = ffprobe_path()
     if not exe:
@@ -147,6 +160,9 @@ def read_video(path: Path, tz: ZoneInfo = DEFAULT_TZ) -> tuple[datetime | None, 
                 dt = dt.replace(tzinfo=timezone.utc)  # QuickTime 규격은 UTC
             if dt.year >= 1980:
                 taken = dt.astimezone(tz).replace(tzinfo=None)
+                local = dt.replace(tzinfo=None)  # 옛 휴대폰(k3g/3gp)은 현지 시간을 UTC처럼 기록
+                if path.suffix.lower() in LOCAL_TIME_VIDEO_EXTS or _closer_to_mtime(path, local, taken):
+                    taken = local
         except ValueError:
             pass
 
