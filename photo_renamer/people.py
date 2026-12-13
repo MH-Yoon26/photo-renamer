@@ -118,6 +118,9 @@ def name_slots(stem: str, known: set[str], aliases: dict[str, str]) -> list[str 
         if not tok:
             continue
         name = aliases.get(tok, tok)
+        if name not in known:  # "수하2", "수하(2)" 처럼 번호가 붙은 이름
+            bare = re.sub(r"\d+$", "", tok)
+            name = aliases.get(bare, bare)
         if name in known:
             out.append(name)
         elif _HANGUL.search(tok):
