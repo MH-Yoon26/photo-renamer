@@ -25,7 +25,7 @@ except Exception:  # pragma: no cover
     pass
 
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".heif", ".tif", ".tiff", ".webp", ".dng"}
-VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".avi", ".mkv", ".mts", ".m2ts", ".wmv"}
+VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".3gp", ".k3g", ".3g2", ".mpg", ".mpeg", ".avi", ".mkv", ".mts", ".m2ts", ".wmv"}
 MEDIA_EXTS = PHOTO_EXTS | VIDEO_EXTS
 
 DEFAULT_TZ = ZoneInfo("Asia/Seoul")
