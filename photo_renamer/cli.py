@@ -135,7 +135,7 @@ def cmd_people(args) -> int:
 
     idx = FileIndex(DATA_DIR / "파일정보.sqlite3")
     rows = build_people_plan(Path(args.folder), engine, cache, g, idx, progress=_progress,
-                             order=load_family_order(DATA_DIR / "가족.csv"))
+                             order=load_family_order(DATA_DIR / "가족.csv"), redo=args.redo)
     idx.close()
     cache.close()
     out = DATA_DIR / f"인물계획_{_stamp()}.csv"
@@ -229,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--등록", "--register", dest="register", help="얼굴등록 폴더 (기본: H:\\사진동영상 정리\\얼굴등록)")
         sp.add_argument("--적용", "--apply", dest="apply", action="store_true", help="미리보기 후 바로 적용")
         sp.add_argument("--cpu", action="store_true", help="그래픽카드 대신 CPU만 사용")
+        sp.add_argument("--다시인식", "--redo", dest="redo", action="store_true",
+                        help="예전에 얼굴로 붙인 이름도 지금 등록 사진 기준으로 다시 정함 (잘못 등록한 사진을 고친 뒤)")
         sp.set_defaults(func=cmd_people)
     for name in ("중복정리", "dedupe"):
         sp = sub.add_parser(name, help="이미 작업한 사진 찾기 (--삭제: 휴지통으로)")

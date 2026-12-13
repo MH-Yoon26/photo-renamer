@@ -26,7 +26,7 @@ SIDECAR_EXTS = (".xmp", ".aae", ".XMP", ".AAE")
 SKIP_DIRS = {"$recycle.bin", "system volume information", ".thumbnails", "@eadir", ".trash", "output"}
 
 PLAN_FIELDS = ["원래경로", "새이름", "상태", "촬영시간", "시간출처", "카메라기록시간", "장소", "장소출처", "인물", "상황",
-               "위도", "경도"]
+               "위도", "경도", "얼굴인물"]
 
 
 @dataclass
@@ -43,6 +43,7 @@ class PlanRow:
     people: str = ""
     situation: str = ""
     camera_time: str = ""
+    face_people: str = ""  # 얼굴 인식으로 찾은 이름 ("-" = 찾았지만 없음). 다시 인식할 때 이것만 바꾼다
     sidecars: list[Path] = field(default_factory=list)
 
 
@@ -210,7 +211,7 @@ def write_plan(rows: Iterable[PlanRow], out: Path) -> Path:
         w.writerow(PLAN_FIELDS)
         for r in rows:
             w.writerow([str(r.src), r.new_name, r.status, r.taken, r.time_source, r.camera_time,
-                        r.place, r.place_source, r.people, r.situation, r.lat, r.lon])
+                        r.place, r.place_source, r.people, r.situation, r.lat, r.lon, r.face_people])
     return out
 
 
@@ -273,10 +274,15 @@ def _fp(path: Path, orig_name: str, idx: FileIndex) -> dict[str, str]:
 
 
 def _plan_infos(path: Path) -> dict[str, dict[str, str]]:
+    out: dict[str, dict[str, str]] = {}
     with open(path, newline="", encoding="utf-8-sig") as f:
-        return {row["원래경로"]: {"taken": row.get("촬영시간", ""), "place": row.get("장소", ""),
-                                 "people": row.get("인물", ""), "situation": row.get("상황", "")}
-                for row in csv.DictReader(f)}
+        for row in csv.DictReader(f):
+            info = {"taken": row.get("촬영시간", ""), "place": row.get("장소", ""),
+                    "people": row.get("인물", ""), "situation": row.get("상황", "")}
+            if row.get("얼굴인물"):  # 인물 단계 계획에만 있음
+                info["face_people"] = row["얼굴인물"]
+            out[row["원래경로"]] = info
+    return out
 
 
 def read_plan(path: Path) -> list[tuple[Path, str, str]]:

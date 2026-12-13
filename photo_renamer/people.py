@@ -255,8 +255,14 @@ def load_family_order(family_csv: Path) -> list[str]:
 # ------------------------------------------------------------------ 이름 바꾸기 계획
 def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g: Gallery,
                       index, progress: Callable[[str, int, int], None] | None = None,
-                      order: list[str] | None = None):
-    """폴더 안 사진에 인물을 덧붙이는 이름 변경 계획 (PlanRow 목록)."""
+                      order: list[str] | None = None, redo: bool = False):
+    """폴더 안 사진에 인물을 덧붙이는 이름 변경 계획 (PlanRow 목록).
+
+    지난번 얼굴 인식으로 붙인 이름(색인의 face_people)은 이번 결과로 바꾸고,
+    폴더 이름에서 온 이름은 그대로 둔다. 예전 버전으로 붙여 face_people 기록이 없는
+    파일은 redo=True일 때 등록된 사람 이름을 모두 얼굴 인식 결과로 보고 다시 정한다.
+    """
+    registered = {r.name for r in g.refs}
     from .naming import build_stem, strip_counter
     from .planner import PlanRow, iter_media, resolve_names
 
@@ -275,9 +281,15 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
             m = read_media(p)
             taken = m.taken_at if m else None
         existing = [n for n in (info or {}).get("people", "").split(",") if n]
+        is_photo = p.suffix.lower() in PHOTO_EXTS
         found = []
-        if p.suffix.lower() in PHOTO_EXTS:
+        if is_photo:
             found = people_in(p, taken.date() if taken else None, engine, cache, g)
+            prev = (info or {}).get("face_people", "")
+            if prev:
+                existing = [n for n in existing if n not in prev.split(",")]
+            elif redo:
+                existing = [n for n in existing if n not in registered]
         people = merge_people(existing, found, order)
         ext = p.suffix.lower().replace(".jpeg", ".jpg")
         if info and taken:
@@ -290,7 +302,8 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
         rows.append(PlanRow(src=p, new_name=stem + ext, status="",
                             taken=taken.strftime("%Y-%m-%d %H:%M:%S") if taken else "",
                             time_source="색인" if info else "", place=(info or {}).get("place", ""),
-                            people=",".join(people), situation=(info or {}).get("situation", "")))
+                            people=",".join(people), situation=(info or {}).get("situation", ""),
+                            face_people=(",".join(found) or "-") if is_photo else ""))
         if progress and (i % 20 == 0 or i == len(files)):
             progress("얼굴 인식", i, len(files))
         if i % 200 == 0:

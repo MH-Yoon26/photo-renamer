@@ -49,3 +49,27 @@ def test_one_person_once_per_photo():
     g = Gallery(refs=[Ref("수하", _v(1), None, "a")])
     faces = [_face(_v(1), cx=100), _face(_v(1, 0.1), cx=300)]
     assert [n for n, _, _ in recognize(faces, None, g)] == ["수하"]
+
+
+def test_rerecognition_replaces_only_face_names(tmp_path, monkeypatch):
+    import photo_renamer.people as pm
+    from photo_renamer.file_index import FileIndex
+
+    a, b = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    for p in (a, b):
+        p.write_bytes(b"x")
+    idx = FileIndex(tmp_path / "i.sqlite3")
+    # a: 지난번 얼굴로 도현을 붙임 / b: 예전 버전(기록 없음), 정민은 폴더 이름에서 옴
+    idx.upsert(a, taken="2007-07-07 20:53:00", place="식당", people="원홍,도현", face_people="원홍,도현")
+    idx.upsert(b, taken="2007-07-07 20:54:00", place="식당", people="도현,정민")
+    monkeypatch.setattr(pm, "people_in", lambda *a, **k: ["원홍", "민상"])
+    g = Gallery(refs=[Ref(n, _v(1), None, "x") for n in ("원홍", "도현", "민상")])
+    order = ["원홍", "민상", "도현", "정민"]
+    rows = {r.src.name: r for r in pm.build_people_plan(tmp_path, None, pm.FaceCache(tmp_path / "c.sqlite3"),
+                                                         g, idx, order=order)}
+    assert rows["a.jpg"].people == "원홍,민상"
+    assert rows["b.jpg"].people == "원홍,민상,도현,정민"  # redo 없으면 예전처럼 합침
+    rows = {r.src.name: r for r in pm.build_people_plan(tmp_path, None, pm.FaceCache(tmp_path / "c2.sqlite3"),
+                                                         g, idx, order=order, redo=True)}
+    assert rows["b.jpg"].people == "원홍,민상,정민"
+    assert rows["b.jpg"].face_people == "원홍,민상"

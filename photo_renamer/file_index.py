@@ -14,8 +14,8 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-FIELDS = ("taken", "place", "people", "situation", "orig_name", "size", "sha256", "meta")
-_EXTRA = ("orig_name", "size", "sha256", "meta")
+FIELDS = ("taken", "place", "people", "situation", "orig_name", "size", "sha256", "meta", "face_people")
+_EXTRA = ("orig_name", "size", "sha256", "meta", "face_people")
 
 
 def _key(path: Path | str) -> str:
