@@ -65,6 +65,15 @@ class FolderJob:
     infos: dict[Path, dict] = field(default_factory=dict)  # 파일 -> 파일정보 색인 값
 
 
+def _inside(folder: Path, target: Path) -> bool:
+    try:
+        f, t = Path(os.path.abspath(folder)), Path(os.path.abspath(target))
+    except OSError:
+        return False
+    norm = lambda p: os.path.normcase(str(p))  # noqa: E731
+    return norm(f) == norm(t) or any(norm(p) == norm(t) for p in f.parents)
+
+
 def ready_folders(done: dict, stages: tuple[str, ...]) -> list[Path]:
     """필요한 단계가 모두 기록된 폴더 (경로 순)."""
     return sorted(Path(f) for f, rec in done.items() if all(s in rec for s in stages))
@@ -104,8 +113,8 @@ def plan_upload(done_path: Path, target: Path, stages: tuple[str, ...] = DEFAULT
     jobs = []
     try:
         for folder in ready_folders(load_done(done_path), stages):
-            if not folder.is_dir():
-                continue
+            if not folder.is_dir() or _inside(folder, target):
+                continue  # 이미 드라이브(대상) 안에 있는 폴더는 원본이 아님 -> 절대 다시 올리거나 지우지 않음
             files = upload_files(folder)
             job = FolderJob(folder, target, files, keep_folders)
             for f in files:

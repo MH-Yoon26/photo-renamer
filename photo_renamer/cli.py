@@ -148,8 +148,8 @@ def cmd_people(args) -> int:
     print(f"\n전체 미리보기: {out}")
     if args.apply:
         log = DATA_DIR / f"기록_{_stamp()}.jsonl"
-        stats = apply_plan(out, log, progress=_progress, done_path=DATA_DIR / "완료폴더.json",
-                           stage="인물", index_path=DATA_DIR / "파일정보.sqlite3")
+        # 드라이브(G:) 폴더를 완료폴더.json에 넣으면 업로드가 원본으로 착각할 수 있어 기록하지 않음
+        stats = apply_plan(out, log, progress=_progress, index_path=DATA_DIR / "파일정보.sqlite3")
         print(f"바꿈 {stats['변경']}, 건너뜀 {stats['건너뜀']}, 오류 {stats['오류']}")
         print(f'되돌리려면: python -m photo_renamer 되돌리기 "{log}"')
     else:

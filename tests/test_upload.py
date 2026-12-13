@@ -162,3 +162,15 @@ def test_parent_with_only_desktop_ini_removed_after_child(tmp_path):
     _folder(d, "세형", {"2007-06-09_1100.jpg": b"b", "desktop.ini": b"i"}, done)
     run_upload(plan_upload(done, tmp_path / "미디어"), delete_source=lambda p: p.unlink())
     assert not d.exists() and (tmp_path / "in").exists()
+
+
+def test_folders_inside_target_are_never_sources(tmp_path):
+    import json as _json
+    from photo_renamer.upload import plan_upload
+    target = tmp_path / "미디어"
+    g = target / "2007" / "2007-06-06_을왕리"
+    g.mkdir(parents=True)
+    (g / "2007-06-06_0856_을왕리.jpg").write_bytes(b"x")
+    done = tmp_path / "done.json"
+    done.write_text(_json.dumps({str(g): {"시간장소": {}, "인물": {}}}), encoding="utf-8")
+    assert plan_upload(done, target) == []
