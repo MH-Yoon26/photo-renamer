@@ -34,7 +34,11 @@ _TAKEN_BY = re.compile(r"^(.+?)\s*(?:이|가)?\s*찍은\s*(?:사진|것)?$")
 # 장소가 아니라 상황으로 볼 말 (예: 070626_물병하나 놀이)
 SITUATION_WORDS = ("놀이", "파티", "생일", "잔치", "산책", "운동회", "발표회", "공연", "졸업", "입학",
                    "돌잔치", "백일", "결혼", "제사", "차례", "명절", "설날", "추석", "크리스마스", "소풍",
-                   "캠핑", "목욕", "식사", "외식", "놀기", "체험", "행사", "대회", "모임", "쇼", "공연", "뮤지컬", "전시", "놀러")
+                   "캠핑", "목욕", "식사", "외식", "놀기", "체험", "행사", "대회", "모임", "쇼", "공연", "뮤지컬", "전시", "놀러", "다녀오는 길", "가는 길", "오는 길")
+
+
+_PLACE_THEN_SITUATION = re.compile(
+    r"^(.*?(?:집|댁|공원|센터|농장|역|학교|유치원|어린이집|식당|휴게소|해수욕장|박물관|놀이터))\s+(.+)$")
 
 
 def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset()) -> FolderHint:
@@ -85,6 +89,10 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
             people += [w for w in (words if all(w in known for w in words) else tokens) if w not in people]
             continue
         if any(k in part for k in SITUATION_WORDS):
+            # "연우 집 놀러 감" -> 장소 "연우 집" + 상황 "놀러 감"
+            m = _PLACE_THEN_SITUATION.match(part)
+            if m and not place and not part.endswith("길") and not any(k in m.group(1) for k in SITUATION_WORDS):
+                place, part = m.group(1).strip(), m.group(2).strip()
             situation.append(part)
             continue
         if not place:

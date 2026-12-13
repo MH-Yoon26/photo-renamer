@@ -378,3 +378,12 @@ def test_folder_bracket_date_then_place():
     assert h.day.isoformat() == "2007-08-02" and h.place == "경림 집"
     h = parse_folder_name("[070825-드로잉쇼_장소 불명")
     assert h.place == "" and h.situation == "드로잉쇼"
+
+
+def test_folder_place_then_situation():
+    from photo_renamer.folder_hints import parse_folder_name
+    h = parse_folder_name("070901_연우 집(민형 사촌동생 정훈의 딸) 놀러 감")
+    assert h.place == "연우 집" and h.situation == "놀러 감"
+    h = parse_folder_name("[070901-가족농장 다녀오는 길]")  # 이동 중: 장소 없음
+    assert h.place == "" and h.situation == "가족농장 다녀오는 길"
+    assert parse_folder_name("070626_물병하나 놀이").place == ""
