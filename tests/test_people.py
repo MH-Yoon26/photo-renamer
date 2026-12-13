@@ -90,4 +90,18 @@ def test_fix_plan_replaces_name(tmp_path):
     rows = build_fix_plan(tmp_path, idx, "경미", "은주", order=["경미", "수하"])
     assert len(rows) == 1
     assert rows[0].new_name == "2007-07-01_1504_세형 친구집_수하-은주_놀러감.jpg"
-    assert rows[0].face_people == "수하"
+    assert rows[0].face_people == "수하,!경미"
+
+
+def test_rejected_name_not_readded(tmp_path, monkeypatch):
+    import photo_renamer.people as pm
+    from photo_renamer.file_index import FileIndex
+
+    a = tmp_path / "a.jpg"
+    a.write_bytes(b"x")
+    idx = FileIndex(tmp_path / "i.sqlite3")
+    idx.upsert(a, taken="2008-02-13 20:51:00", place="117동", people="", face_people="!경미")
+    monkeypatch.setattr(pm, "people_in", lambda *a, **k: ["경미"])
+    g = Gallery(refs=[Ref("경미", _v(1), None, "x")])
+    rows = pm.build_people_plan(tmp_path, None, pm.FaceCache(tmp_path / "c.sqlite3"), g, idx)
+    assert rows[0].people == "" and rows[0].face_people == "!경미"

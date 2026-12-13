@@ -285,10 +285,14 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
             taken = m.taken_at if m else None
         existing = [n for n in (info or {}).get("people", "").split(",") if n]
         is_photo = p.suffix.lower() in PHOTO_EXTS
-        found = []
+        found: list[str] = []
+        rejected: list[str] = []
         if is_photo:
             found = people_in(p, taken.date() if taken else None, engine, cache, g)
             prev = (info or {}).get("face_people", "")
+            # "!경미" = 사람이 고쳐서 뺀 이름 -> 얼굴이 비슷해도 다시 붙이지 않음
+            rejected = [n[1:] for n in prev.split(",") if n.startswith("!")]
+            found = [n for n in found if n not in rejected]
             if prev:
                 existing = [n for n in existing if n not in prev.split(",")]
             elif redo:
@@ -306,7 +310,7 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
                             taken=taken.strftime("%Y-%m-%d %H:%M:%S") if taken else "",
                             time_source="색인" if info else "", place=(info or {}).get("place", ""),
                             people=",".join(people), situation=(info or {}).get("situation", ""),
-                            face_people=(",".join(found) or "-") if is_photo else ""))
+                            face_people=",".join(found + [f"!{n}" for n in rejected]) or "-" if is_photo else ""))
         if progress and (i % 20 == 0 or i == len(files)):
             progress("얼굴 인식", i, len(files))
         if i % 200 == 0:
@@ -337,6 +341,7 @@ def build_fix_plan(root: Path, index, remove: str, add: str = "", order: list[st
             continue
         people = merge_people([n for n in people if n != remove], [add] if add else [], order)
         face = [n for n in info.get("face_people", "").split(",") if n and n not in ("-", remove)]
+        face.append(f"!{remove}")  # 다음 인식 때 다시 붙지 않게
         ext = p.suffix.lower().replace(".jpeg", ".jpg")
         rows.append(PlanRow(src=p, new_name=build_stem(taken, info.get("place", ""), people,
                                                       info.get("situation", "")) + ext,
