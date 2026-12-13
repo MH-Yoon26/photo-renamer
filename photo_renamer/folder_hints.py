@@ -42,6 +42,10 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
     name = name.strip()
     if name[:1] in "[(（【" and name[-1:] in "])）】":
         name = name[1:-1].strip()
+    # "[070802] 경림 집", "[070825-드로잉쇼_장소 불명" (괄호 하나만 있거나 괄호 뒤에 장소)
+    name = re.sub(r"^[\[(（【]\s*", "", name)
+    name = re.sub(r"^(\d{6}|\d{8}|\d{4}[-.]\d{2}[-.]\d{2})\s*[\])）】]\s*", r"\1_", name).strip()
+    name = re.sub(r"[\])）】]\s*$", "", name).strip()
     m = _DATE_PREFIX.match(name)
     if not m:
         return FolderHint()
@@ -64,6 +68,8 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
         # "조정민(민형의 사촌동생)" 같은 괄호 설명은 지운다
         part = re.sub(r"\s*[(（][^)）]*[)）]", "", part).strip()
         if not part:
+            continue
+        if re.fullmatch(r"(?:장소\s*)?(?:불명|모름|미상|\?+)", part):  # "장소 불명" -> 장소 비움
             continue
         m = _TAKEN_BY.match(part)
         if m:  # "세형이 찍은 사진" -> 찍은 사람 (인물 아님)

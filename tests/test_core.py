@@ -370,3 +370,11 @@ def test_birth_and_name_slots():
     assert parse_birth("06년생") == date(2006, 1, 1)
     assert parse_birth("2005-04-19") == date(2005, 4, 19)
     assert name_slots("DSCF3853_수하,도영(베이비시터)", {"수하"}, {}) == ["수하", None]
+
+
+def test_folder_bracket_date_then_place():
+    from photo_renamer.folder_hints import parse_folder_name
+    h = parse_folder_name("[070802] 경림 집")
+    assert h.day.isoformat() == "2007-08-02" and h.place == "경림 집"
+    h = parse_folder_name("[070825-드로잉쇼_장소 불명")
+    assert h.place == "" and h.situation == "드로잉쇼"
