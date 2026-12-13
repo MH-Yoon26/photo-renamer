@@ -310,3 +310,34 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
             cache.commit()
     cache.commit()
     return resolve_names(rows)
+
+
+def build_fix_plan(root: Path, index, remove: str, add: str = "", order: list[str] | None = None):
+    """잘못 붙은 이름 바로잡기: root 안에서 remove가 붙은 파일의 이름을 add로 바꾸거나(빈칸이면) 뺀다.
+
+    예) 세형 친구집 사진에서 경미로 인식된 사람이 실제로는 은주 -> remove="경미", add="은주"
+    """
+    from .naming import build_stem
+    from .planner import PlanRow, iter_media, resolve_names
+
+    rows = []
+    for p in iter_media(root):
+        info = index.get(p)
+        if not info or not info.get("taken"):
+            continue
+        people = [n for n in info.get("people", "").split(",") if n]
+        if remove not in people:
+            continue
+        try:
+            taken = datetime.strptime(info["taken"], "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        people = merge_people([n for n in people if n != remove], [add] if add else [], order)
+        face = [n for n in info.get("face_people", "").split(",") if n and n not in ("-", remove)]
+        ext = p.suffix.lower().replace(".jpeg", ".jpg")
+        rows.append(PlanRow(src=p, new_name=build_stem(taken, info.get("place", ""), people,
+                                                      info.get("situation", "")) + ext,
+                            status="", taken=info["taken"], time_source="색인", place=info.get("place", ""),
+                            people=",".join(people), situation=info.get("situation", ""),
+                            face_people=",".join(face) or "-"))
+    return resolve_names(rows)

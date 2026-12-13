@@ -73,3 +73,21 @@ def test_rerecognition_replaces_only_face_names(tmp_path, monkeypatch):
                                                          g, idx, order=order, redo=True)}
     assert rows["b.jpg"].people == "원홍,민상,정민"
     assert rows["b.jpg"].face_people == "원홍,민상"
+
+
+def test_fix_plan_replaces_name(tmp_path):
+    from photo_renamer.file_index import FileIndex
+    from photo_renamer.people import build_fix_plan
+
+    a = tmp_path / "2007-07-01_1504_세형 친구집_경미-수하_놀러감.jpg"
+    b = tmp_path / "2007-07-01_1505_세형 친구집_수하_놀러감.jpg"
+    for p in (a, b):
+        p.write_bytes(b"x")
+    idx = FileIndex(tmp_path / "i.sqlite3")
+    idx.upsert(a, taken="2007-07-01 15:04:00", place="세형 친구집", people="경미,수하", situation="놀러감",
+               face_people="경미,수하")
+    idx.upsert(b, taken="2007-07-01 15:05:00", place="세형 친구집", people="수하", situation="놀러감")
+    rows = build_fix_plan(tmp_path, idx, "경미", "은주", order=["경미", "수하"])
+    assert len(rows) == 1
+    assert rows[0].new_name == "2007-07-01_1504_세형 친구집_수하-은주_놀러감.jpg"
+    assert rows[0].face_people == "수하"

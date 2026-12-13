@@ -157,6 +157,28 @@ def cmd_people(args) -> int:
     return 0
 
 
+def cmd_fix_people(args) -> int:
+    from .file_index import FileIndex
+    from .people import build_fix_plan, load_family_order
+
+    idx = FileIndex(DATA_DIR / "파일정보.sqlite3")
+    rows = build_fix_plan(Path(args.folder), idx, args.remove, args.add or "",
+                          order=load_family_order(DATA_DIR / "가족.csv"))
+    idx.close()
+    out = DATA_DIR / f"인물고침_{_stamp()}.csv"
+    write_plan(rows, out)
+    print(f"'{args.remove}'이(가) 붙은 파일 {len(rows)}개 -> " + (f"'{args.add}'(으)로 바꿈" if args.add else "이름에서 뺌"))
+    for r in rows[:15]:
+        print(f"  {r.src.name}  ->  {r.new_name}")
+    print(f"\n전체 미리보기: {out}")
+    if args.apply:
+        log = DATA_DIR / f"기록_{_stamp()}.jsonl"
+        stats = apply_plan(out, log, progress=_progress, index_path=DATA_DIR / "파일정보.sqlite3")
+        print(f"바꿈 {stats['변경']}, 건너뜀 {stats['건너뜀']}, 오류 {stats['오류']}")
+        print(f'되돌리려면: python -m photo_renamer 되돌리기 "{log}"')
+    return 0
+
+
 def cmd_set_place(args) -> int:
     from .place_set import set_place
 
@@ -232,6 +254,13 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--다시인식", "--redo", dest="redo", action="store_true",
                         help="예전에 얼굴로 붙인 이름도 지금 등록 사진 기준으로 다시 정함 (잘못 등록한 사진을 고친 뒤)")
         sp.set_defaults(func=cmd_people)
+    for name in ("인물고침", "fix-people"):
+        sp = sub.add_parser(name, help="잘못 붙은 인물 이름을 폴더 단위로 바꾸거나 빼기")
+        sp.add_argument("folder")
+        sp.add_argument("--빼기", "--remove", dest="remove", required=True, help="잘못 붙은 이름")
+        sp.add_argument("--넣기", "--add", dest="add", help="대신 넣을 이름 (없으면 빼기만)")
+        sp.add_argument("--적용", "--apply", dest="apply", action="store_true")
+        sp.set_defaults(func=cmd_fix_people)
     for name in ("중복정리", "dedupe"):
         sp = sub.add_parser(name, help="이미 작업한 사진 찾기 (--삭제: 휴지통으로)")
         sp.add_argument("folder")
