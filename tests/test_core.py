@@ -387,3 +387,9 @@ def test_folder_place_then_situation():
     h = parse_folder_name("[070901-가족농장 다녀오는 길]")  # 이동 중: 장소 없음
     assert h.place == "" and h.situation == "가족농장 다녀오는 길"
     assert parse_folder_name("070626_물병하나 놀이").place == ""
+
+
+def test_folder_playground_is_place():
+    from photo_renamer.folder_hints import parse_folder_name
+    h = parse_folder_name("[080417-놀이터]")
+    assert h.place == "놀이터" and h.situation == ""

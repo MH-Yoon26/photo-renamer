@@ -88,7 +88,7 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
         if (name_list and not people) or (words and all(w in known for w in words)):
             people += [w for w in (words if all(w in known for w in words) else tokens) if w not in people]
             continue
-        if any(k in part for k in SITUATION_WORDS):
+        if any(k in part.replace("놀이터", "") for k in SITUATION_WORDS):  # 놀이터는 장소
             # "연우 집 놀러 감" -> 장소 "연우 집" + 상황 "놀러 감"
             m = _PLACE_THEN_SITUATION.match(part)
             if m and not place and not part.endswith("길") and not any(k in m.group(1) for k in SITUATION_WORDS):
