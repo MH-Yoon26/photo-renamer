@@ -75,6 +75,8 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
         part = re.sub(r"\s*[(（][^)）]*[)）]", "", part).strip()
         if not part:
             continue
+        # "삼성어린이박물관 다녀 옴" -> "삼성어린이박물관" (다녀옴은 덧말)
+        part = re.sub(r"\s*(?:에\s*)?다녀\s*(?:옴|왔음|왔다|오다|온\s*날)$", "", part).strip() or part
         if re.fullmatch(r"(?:장소\s*)?(?:불명|모름|미상|\?+)", part):  # "장소 불명" -> 장소 비움
             continue
         m = _TAKEN_BY.match(part)
@@ -84,7 +86,9 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
         tokens = [t for t in _PEOPLE_SEP.split(part) if t]
         words = [w for w in re.split(r"[\s,，、&+]+", part) if w]
         # 쉼표로 나뉜 조각이 모두 한 낱말일 때만 사람 목록 ("일산 탄현동 화석,개홍 집"은 장소)
-        name_list = len(tokens) > 1 and all(" " not in t or t in known for t in tokens)
+        name_list = (len(tokens) > 1 and all(" " not in t or t in known for t in tokens)
+                     and not any(re.search(r"\d", t) for t in tokens)
+                     and (not known or any(t in known for t in tokens)))  # "117동 & 놀이터"는 사람 아님
         if (name_list and not people) or (words and all(w in known for w in words)):
             people += [w for w in (words if all(w in known for w in words) else tokens) if w not in people]
             continue

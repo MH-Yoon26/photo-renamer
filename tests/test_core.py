@@ -393,3 +393,11 @@ def test_folder_playground_is_place():
     from photo_renamer.folder_hints import parse_folder_name
     h = parse_folder_name("[080417-놀이터]")
     assert h.place == "놀이터" and h.situation == ""
+
+
+def test_folder_visit_filler_and_place_pairs():
+    from photo_renamer.folder_hints import parse_folder_name
+    k = frozenset({"수하", "경미"})
+    assert parse_folder_name("[080720-삼성어린이박물관 다녀 옴]", k).place == "삼성어린이박물관"
+    h = parse_folder_name("[080731-117동 & 놀이터]", k)
+    assert h.people == [] and h.place == "117동·놀이터"
