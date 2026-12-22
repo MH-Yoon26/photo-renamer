@@ -87,8 +87,7 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
         words = [w for w in re.split(r"[\s,，、&+]+", part) if w]
         # 쉼표로 나뉜 조각이 모두 한 낱말일 때만 사람 목록 ("일산 탄현동 화석,개홍 집"은 장소)
         name_list = (len(tokens) > 1 and all(" " not in t or t in known for t in tokens)
-                     and not any(re.search(r"\d", t) for t in tokens)
-                     and (not known or any(t in known for t in tokens)))  # "117동 & 놀이터"는 사람 아님
+                     and not any(re.search(r"\d", t) for t in tokens))  # "117동 & 놀이터"는 사람 아님
         if (name_list and not people) or (words and all(w in known for w in words)):
             people += [w for w in (words if all(w in known for w in words) else tokens) if w not in people]
             continue
