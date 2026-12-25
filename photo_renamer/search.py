@@ -6,6 +6,7 @@
 찾는 말은 띄어쓰기로 나누고, 모두 맞는 것만 보여 준다.
   사람    수하 / 아빠(호칭표) / 윤민형(성을 붙여도 됨) / 수하랑
   시기    2008 / 2008년 5월 / 5월 / 2007~2009 / 2008-05-03 / 여름
+  오늘    지난 해들의 오늘과 같은 월·일
   종류    동영상
   그 외   장소·상황·폴더 이름·파일 이름에 들어 있는 말 (연주회, 어린이집)
 """
@@ -15,7 +16,9 @@ import os
 import re
 import sqlite3
 import unicodedata
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 
 from .metadata import media_kind
@@ -152,10 +155,14 @@ class Query:
     texts: list[str] = field(default_factory=list)
     dates: list[tuple[str, object]] = field(default_factory=list)  # (보여 줄 말, 판정 함수)
     video: bool = False
+    today: date | None = None  # "오늘"로 찾을 때 그 날짜
     phrase: str = ""  # "경림 집"처럼 사람 이름이 든 장소를 통째로 찾기 위한 말
 
     def matches(self, it: Item) -> bool:
         if self.video and it.kind != "video":
+            return False
+        if self.today and not (it.year and it.year < self.today.year
+                               and (it.month, it.day) == (self.today.month, self.today.day)):
             return False
         if not all(ok(it) for _, ok in self.dates):
             return False
@@ -165,6 +172,7 @@ class Query:
 
     def describe(self) -> list[dict]:
         return ([{"kind": "사람", "text": p} for p in self.people]
+                + ([{"kind": "오늘", "text": f"과거의 오늘 ({self.today.month}월 {self.today.day}일)"}] if self.today else [])
                 + [{"kind": "시기", "text": t} for t, _ in self.dates]
                 + [{"kind": "내용", "text": t} for t in self.texts]
                 + ([{"kind": "종류", "text": "동영상"}] if self.video else []))
@@ -201,7 +209,8 @@ def _person(tok: str, names: dict[str, str], aliases: dict[str, str]) -> str | N
     return None
 
 
-def parse_query(text: str, items: list[Item], people: set[str], aliases: dict[str, str] | None = None) -> Query:
+def parse_query(text: str, items: list[Item], people: set[str], aliases: dict[str, str] | None = None,
+                today: date | None = None) -> Query:
     names = {norm(p): p for p in people}
     al = {norm(k): v for k, v in (aliases or {}).items()}
     q = Query()
@@ -212,6 +221,9 @@ def parse_query(text: str, items: list[Item], people: set[str], aliases: dict[st
             continue
         if tok in VIDEO_WORDS:
             q.video = True
+            continue
+        if tok == "오늘":
+            q.today = today or date.today()
             continue
         bare = _PARTICLE.sub("", tok)
         if term := _date_term(tok) or _date_term(re.sub(r"(?:에|의)$", "", tok)):
@@ -229,6 +241,18 @@ def parse_query(text: str, items: list[Item], people: set[str], aliases: dict[st
     if len(free) > 1 and q.people:
         q.phrase = "".join(free)
     return q
+
+
+def near_today(items: list[Item], q: Query) -> list[tuple[int, int, int]]:
+    """오늘 찍은 것이 없을 때: 앞뒤로 가장 가까운 날 [(월, 일, 개수)]"""
+    past = [it for it in items if it.day and it.year < q.today.year and replace(q, today=None).matches(it)]
+    count = Counter((it.month, it.day) for it in past)
+
+    def after(md):  # 오늘부터 며칠 뒤인지 (해를 넘어 이어짐, 2월 29일이 있는 2000년 기준)
+        return (date(2000, *md) - date(2000, q.today.month, q.today.day)).days % 366
+
+    days = sorted((md for md in count if after(md)), key=after)
+    return [(*md, count[md]) for md in dict.fromkeys(days[-1:] + days[:1])]
 
 
 def search(items: list[Item], q: Query) -> list[Item]:

@@ -17,6 +17,8 @@ header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px so
 form{display:flex;gap:8px;max-width:760px}
 #q{flex:1;min-width:0;padding:12px 16px;border:1px solid #8b928d;border-radius:10px;background:var(--card);font-size:18px}
 form button{padding:0 24px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:700;white-space:nowrap}
+#today{background:var(--card);color:var(--accent);border:1px solid var(--accent)}
+#today[aria-pressed=true]{background:var(--tint)}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:10px}
 .chip{padding:4px 12px;border:1px solid var(--line);border-radius:99px;background:var(--card);font-size:14px;white-space:nowrap}
 .chip:hover{border-color:var(--accent)}
@@ -62,6 +64,7 @@ dialog :focus-visible{outline-color:#8fd3ba}
   <form id="form" role="search">
     <input id="q" type="search" autocomplete="off" autofocus aria-label="찾을 말" placeholder="예: 수하 어린이집 2008년">
     <button>찾기</button>
+    <button type="button" id="today" aria-pressed="false" title="지난 해들의 오늘 찍은 사진과 동영상">오늘</button>
   </form>
   <div class="row" id="people" aria-label="사람"></div>
   <div class="row" id="filters"></div>
@@ -113,6 +116,7 @@ function chip(text,on,click,count){
   if(count!=null){b.append(" ",el("small","",num(count)))}b.onclick=click;return b;
 }
 function chips(d){
+  $("today").setAttribute("aria-pressed",d.terms.some(t=>t.kind==="오늘"));
   const used=new Set(d.terms.filter(t=>t.kind==="사람").map(t=>t.text));
   $("people").replaceChildren(...d.people.map(n=>chip(n,used.has(n),()=>{
     const words=S.q.split(/\s+/).filter(Boolean);
@@ -140,6 +144,14 @@ function summary(d){
   }
   const terms=d.terms.map(t=>t.text).join(" · ");
   if(d.total){s.append(el("b","",num(d.total)+"개"));s.append(" ",el("span","",terms||"정리한 사진과 동영상 전체"));return}
+  const today=d.terms.find(t=>t.kind==="오늘");
+  if(today&&!S.kind&&!S.year){
+    say(d.terms.length>1?`${terms}에 맞는 사진이 없어요.`:`${today.text}에 찍은 사진이 없어요.`);
+    if(d.near.length){say("가까운 날에 찍은 사진은 있어요.");const r=el("div","row");
+      const rest=S.q.split(/\s+/).filter(w=>w&&w!=="오늘");
+      for(const n of d.near)r.append(chip(n.text,false,()=>go({q:[...rest,...n.text.split(" ")].join(" ")}),n.count));e.append(r)}
+    return;
+  }
   say(`‘${S.q||"고른 조건"}’에 맞는 사진이 없어요.`);
   const text=d.terms.filter(t=>t.kind==="내용").map(t=>`‘${t.text}’`);
   if(text.length)say(`${text.join(", ")}: 사람 이름이 아니라서 장소, 상황, 폴더 이름에서 찾았어요.`);
@@ -186,6 +198,7 @@ async function act(what){
   if(!r||!r.ok)$("v2").textContent="열지 못했어요. 파일이 옮겨졌거나 이름이 바뀌었을 수 있어요. 새로고침한 뒤 다시 찾아 보세요.";
 }
 $("form").onsubmit=e=>{e.preventDefault();go({q:$("q").value.trim(),year:"",kind:""})};
+$("today").onclick=()=>go({q:"오늘",year:"",kind:""});
 $("prev").onclick=()=>show(at-1);$("next").onclick=()=>show(at+1);
 $("open").onclick=()=>act("open");$("folder").onclick=()=>act("folder");$("close").onclick=()=>$("viewer").close();
 $("viewer").onclose=()=>$("media").replaceChildren();

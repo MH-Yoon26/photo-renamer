@@ -2,6 +2,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from datetime import date
 
 import pytest
 from PIL import Image
@@ -69,6 +70,23 @@ SCAN = "2008_이화 어린이집_001.jpg"
 ])
 def test_queries(data, text, want):
     assert find(data, text) == want
+
+
+def test_today_in_past_years(data):
+    lib = Library(data)
+    xmas = run_search(lib, "오늘", today=date(2026, 12, 25))
+    assert [(i["name"], i["group"]) for i in xmas["items"]] == [("d.jpg", "2008년 12월 25일 · 18년 전")]
+    assert run_search(lib, "수하 오늘", today=date(2026, 5, 3))["total"] == 1
+    assert run_search(lib, "오늘", today=date(2008, 5, 3))["total"] == 0  # 올해 것은 과거가 아님
+
+
+def test_today_empty_offers_nearest_days(data):
+    lib = Library(data)
+    r = run_search(lib, "오늘", today=date(2026, 12, 31))
+    assert r["total"] == 0
+    assert r["near"] == [{"text": "12월 25일", "count": 1}, {"text": "1월 17일", "count": 1}]
+    assert [n["text"] for n in run_search(lib, "수하 오늘", today=date(2024, 2, 29))["near"]] == ["6월 9일", "5월 3일"]
+    assert run_search(lib, "예하 오늘", today=date(2026, 1, 1))["near"] == []
 
 
 def test_exact_full_name_wins():
