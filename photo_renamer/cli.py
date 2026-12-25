@@ -4,6 +4,7 @@
   python -m photo_renamer 적용 "C:\\Users\\me\\PhotoRenamer\\계획_20261212_0930.csv"
   python -m photo_renamer 되돌리기 "C:\\Users\\me\\PhotoRenamer\\기록_20261212_0935.jsonl"
   python -m photo_renamer 업로드 "G:\\내 드라이브\\미디어" --미리보기
+  python -m photo_renamer 검색
 
 영어 명령(preview / apply / undo)도 같다.
 """
@@ -192,6 +193,52 @@ def cmd_set_place(args) -> int:
     return 0
 
 
+def cmd_search(args) -> int:
+    from .search_app import make_shortcut, serve
+
+    if args.shortcut:
+        ok = make_shortcut()
+        print("바탕화면에 '사진 찾기' 아이콘을 만들었어요." if ok else "바탕화면 아이콘을 만들지 못했어요.")
+        return 0 if ok else 1
+    return serve(DATA_DIR, port=args.port, open_browser=not args.no_browser)
+
+
+def cmd_video_people(args) -> int:
+    from .faces import FaceEngine
+    from .file_index import FileIndex
+    from .people import FaceCache, build_gallery, load_births, load_family_order
+    from .video_people import VideoFaces, scan_videos
+
+    if not ffprobe_path():
+        print("동영상을 읽으려면 ffmpeg가 필요해요. (README 참고)")
+        return 1
+    aliases = load_aliases(DATA_DIR / "호칭표.csv")
+    known = load_family(DATA_DIR / "가족.csv") | set(aliases.values())
+    engine = FaceEngine(DATA_DIR / "models", cpu_only=args.cpu)
+    cache = FaceCache(DATA_DIR / "얼굴캐시.sqlite3")
+    g = build_gallery(Path(args.register) if args.register else REGISTER_DIR, engine, cache, known, aliases,
+                      load_births(DATA_DIR / "가족.csv"))
+    cache.close()
+    for msg in g.problems:
+        print(f"  확인 필요: {msg}")
+    if not g.refs:
+        print("등록된 얼굴이 없어서 멈춰요.")
+        return 1
+    idx = FileIndex(DATA_DIR / "파일정보.sqlite3")
+    store = VideoFaces(DATA_DIR / "동영상인물.sqlite3")
+    found, failed = scan_videos(Path(args.folder), engine, g, idx, store,
+                                order=load_family_order(DATA_DIR / "가족.csv"), progress=_progress)
+    store.close()
+    idx.close()
+    print(f"\n동영상 {len(found) + len(failed)}개 중 사람을 찾은 것 {sum(1 for n in found.values() if n)}개")
+    for p, names in found.items():
+        print(f"  {p.name}: {', '.join(names) or '없음'}")
+    for p in failed:
+        print(f"  읽지 못함: {p}")
+    print("검색에 바로 반영돼요. 파일 이름은 바뀌지 않았어요.")
+    return 0
+
+
 def cmd_undo(args) -> int:
     stats = undo(Path(args.log), index_path=DATA_DIR / "파일정보.sqlite3")
     print(f"원래 이름으로 복구 {stats['복구']}, 건너뜀 {stats['건너뜀']}")
@@ -274,6 +321,19 @@ def main(argv: list[str] | None = None) -> int:
                         help="이미 장소가 있는 사진도 바꾸기")
         sp.add_argument("--폴더이름유지", "--keep-folder", dest="keep_folder", action="store_true")
         sp.set_defaults(func=cmd_set_place)
+    for name in ("검색", "search"):
+        sp = sub.add_parser(name, help="사람 이름으로 사진·동영상 찾는 화면 열기")
+        sp.add_argument("--바로가기", "--shortcut", dest="shortcut", action="store_true",
+                        help="바탕화면에 '사진 찾기' 아이콘 만들기")
+        sp.add_argument("--port", type=int, default=8765)
+        sp.add_argument("--no-browser", action="store_true", help="브라우저를 자동으로 열지 않음")
+        sp.set_defaults(func=cmd_search)
+    for name in ("동영상인물", "video-people"):
+        sp = sub.add_parser(name, help="동영상에 나오는 가족 찾기 (검색용, 파일 이름은 그대로)")
+        sp.add_argument("folder")
+        sp.add_argument("--등록", "--register", dest="register", help="얼굴등록 폴더")
+        sp.add_argument("--cpu", action="store_true", help="그래픽카드 대신 CPU만 사용")
+        sp.set_defaults(func=cmd_video_people)
     for name in ("되돌리기", "undo"):
         sp = sub.add_parser(name, help="기록 파일로 원래 이름 복구")
         sp.add_argument("log")
