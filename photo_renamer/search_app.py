@@ -17,6 +17,7 @@ import time
 import urllib.request
 import webbrowser
 from collections import Counter
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -25,7 +26,7 @@ from PIL import Image, ImageOps
 
 from . import metadata  # noqa: F401  (아이폰 HEIC 읽기 등록)
 from .planner import load_aliases, load_family
-from .search import Item, load_items, parse_query, search
+from .search import Item, Query, load_items, near_today, parse_query, search
 
 PORT = 8765
 PAGE_SIZE = 200
@@ -132,10 +133,11 @@ def open_file(path: str) -> None:
         subprocess.Popen(["xdg-open", path])
 
 
-def run_search(lib: Library, text: str, kind: str = "", year: str = "", newest: bool = False, offset: int = 0) -> dict:
+def run_search(lib: Library, text: str, kind: str = "", year: str = "", newest: bool = False, offset: int = 0,
+               today: date | None = None) -> dict:
     lib.refresh()
     items = lib.items
-    q = parse_query(text, items, lib.people, lib.aliases)
+    q = parse_query(text, items, lib.people, lib.aliases, today)
     hits = search(items, q)
     kinds = Counter(i.kind for i in hits)
     if kind:
@@ -146,14 +148,15 @@ def run_search(lib: Library, text: str, kind: str = "", year: str = "", newest: 
     if newest:
         known = [i for i in hits if i.year]
         hits = known[::-1] + [i for i in hits if not i.year]
-    groups = Counter(_group(i) for i in hits)
+    groups = Counter(_group(i, q) for i in hits)
     page = hits[offset:offset + PAGE_SIZE]
     return {
         "total": len(hits), "library": len(items), "missing": lib.missing,
         "terms": q.describe(), "photos": kinds["photo"], "videos": kinds["video"],
+        "near": [{"text": f"{m}월 {d}일", "count": n} for m, d, n in near_today(items, q)] if q.today and not hits else [],
         "years": sorted(years.items()), "groups": dict(groups),
         "people": [n for n, _ in Counter(n for i in items for n in i.people).most_common(24)] if offset == 0 else [],
-        "items": [{"key": lib.key(i), "kind": i.kind, "group": _group(i), "taken": i.taken[:16], "people": i.people,
+        "items": [{"key": lib.key(i), "kind": i.kind, "group": _group(i, q), "taken": i.taken[:16], "people": i.people,
                    "place": i.place, "situation": i.situation, "name": os.path.basename(i.path),
                    "folder": os.path.dirname(i.path),
                    "playable": Path(i.path).suffix.lower() in WEB_VIDEOS} for i in page],
@@ -161,7 +164,9 @@ def run_search(lib: Library, text: str, kind: str = "", year: str = "", newest: 
     }
 
 
-def _group(i: Item) -> str:
+def _group(i: Item, q: Query) -> str:
+    if q.today:
+        return f"{i.year}년 {i.month}월 {i.day}일 · {q.today.year - i.year}년 전"
     if not i.year:
         return "날짜 모름"
     return f"{i.year}년 {i.month}월" if i.month else f"{i.year}년 (날짜 모름)"
