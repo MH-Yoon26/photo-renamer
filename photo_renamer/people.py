@@ -192,7 +192,27 @@ def build_gallery(register_dir: Path, engine: FaceEngine | None, cache: FaceCach
                 continue
             g.refs.append(Ref(name, f.emb, day, p.name))
     cache.commit()
+    g.problems += check_swapped(g.refs)
     return g
+
+
+def check_swapped(refs: list[Ref], margin: float = 0.1) -> list[str]:
+    """이름 순서가 뒤바뀐 듯한 등록 사진 찾기.
+
+    등록 얼굴이 다른 사진의 같은 이름 얼굴보다 다른 사람 얼굴과 훨씬 더 닮았으면 알려 준다.
+    (순서가 바뀐 사진 몇 장 때문에 수하가 경미·경림으로 붙은 적이 있음)
+    """
+    out = []
+    for r in refs:
+        same = [float(r.emb @ o.emb) for o in refs if o.source != r.source and o.name == r.name]
+        other = [(float(r.emb @ o.emb), o.name) for o in refs if o.source != r.source and o.name != r.name]
+        if not other:
+            continue
+        score, name = max(other)
+        if score >= MATCH_THRESHOLD and score > max(same, default=0.0) + margin:
+            out.append(f"{r.source}: '{r.name}'(으)로 등록된 얼굴이 '{name}'와(과) 더 닮았어요. "
+                       f"파일 이름의 왼쪽→오른쪽 순서를 확인해 주세요")
+    return out
 
 
 # ------------------------------------------------------------------ 인식
@@ -282,7 +302,9 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
             taken = None
         if taken is None:
             m = read_media(p)
-            taken = m.taken_at if m else None
+            # 스캔 사진처럼 촬영시간을 모르는 것으로 기록된 파일에는 파일 수정시간을 쓰지 않는다
+            if m and (info is None or m.time_source in ("exif", "video", "filename")):
+                taken = m.taken_at
         existing = [n for n in (info or {}).get("people", "").split(",") if n]
         is_photo = p.suffix.lower() in PHOTO_EXTS
         found: list[str] = []
@@ -303,7 +325,10 @@ def build_people_plan(root: Path, engine: FaceEngine | None, cache: FaceCache, g
             stem = build_stem(taken, info.get("place", ""), people, info.get("situation", ""))
         else:  # 색인에 없는 파일: 지금 이름 뒤에 새 인물만 붙임
             stem = strip_counter(p.stem)
-            new = [n for n in merge_people([], found, order) if n not in stem]
+            old = [n for n in (info or {}).get("people", "").split(",") if n]
+            if old:  # 지난번에 뒤에 붙인 이름은 떼고 새로 붙임
+                stem = stem.removesuffix("_" + "-".join(old))
+            new = [n for n in (people if info else merge_people([], found, order)) if n not in stem]
             if new:
                 stem = f"{stem}_{'-'.join(new)}"
         rows.append(PlanRow(src=p, new_name=stem + ext, status="",

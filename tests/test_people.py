@@ -105,3 +105,35 @@ def test_rejected_name_not_readded(tmp_path, monkeypatch):
     g = Gallery(refs=[Ref("경미", _v(1), None, "x")])
     rows = pm.build_people_plan(tmp_path, None, pm.FaceCache(tmp_path / "c.sqlite3"), g, idx)
     assert rows[0].people == "" and rows[0].face_people == "!경미"
+
+
+def test_swapped_registration_is_reported():
+    from photo_renamer.people import check_swapped
+
+    kid, mom = _v(1, 0), _v(0, 1)
+    good = [Ref("수하", kid, None, "a.jpg"), Ref("경미", mom, None, "a.jpg"),
+            Ref("수하", kid, None, "b.jpg"), Ref("경미", mom, None, "b.jpg")]
+    assert check_swapped(good) == []
+    # c.jpg에 경미만 있는데 얼굴은 수하
+    msgs = check_swapped(good + [Ref("경미", kid, None, "c.jpg")])
+    assert any(m.startswith("c.jpg") and "수하" in m for m in msgs)
+
+
+def test_scan_without_date_keeps_number_and_swaps_names(tmp_path, monkeypatch):
+    import photo_renamer.people as pm
+    from photo_renamer.file_index import FileIndex
+
+    a = tmp_path / "2008_이화 어린이집_001.jpg"
+    a.write_bytes(b"x")
+    idx = FileIndex(tmp_path / "i.sqlite3")
+    idx.upsert(a, taken="", place="이화 어린이집")
+    days = []
+    monkeypatch.setattr(pm, "people_in", lambda p, day, *r: days.append(day) or ["수하"])
+    g = Gallery(refs=[Ref("수하", _v(1), None, "x")])
+    rows = pm.build_people_plan(tmp_path, None, pm.FaceCache(tmp_path / "c.sqlite3"), g, idx)
+    assert rows[0].new_name == "2008_이화 어린이집_001_수하.jpg" and days == [None]
+
+    b = a.rename(tmp_path / "2008_이화 어린이집_001_경미.jpg")
+    idx.upsert(b, taken="", place="이화 어린이집", people="경미", face_people="경미")
+    rows = pm.build_people_plan(tmp_path, None, pm.FaceCache(tmp_path / "c2.sqlite3"), g, idx)
+    assert rows[0].new_name == "2008_이화 어린이집_001_수하.jpg"
