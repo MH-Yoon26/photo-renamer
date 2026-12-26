@@ -34,7 +34,7 @@ _TAKEN_BY = re.compile(r"^(.+?)\s*(?:이|가)?\s*찍은\s*(?:사진|것)?$")
 # 장소가 아니라 상황으로 볼 말 (예: 070626_물병하나 놀이)
 SITUATION_WORDS = ("놀이", "파티", "생일", "잔치", "산책", "운동회", "발표회", "공연", "졸업", "입학",
                    "돌잔치", "백일", "결혼", "제사", "차례", "명절", "설날", "추석", "크리스마스", "소풍",
-                   "캠핑", "목욕", "식사", "외식", "놀기", "체험", "행사", "대회", "모임", "쇼", "공연", "뮤지컬", "전시", "놀러", "다녀오는 길", "가는 길", "오는 길", "등산", "여행", "견학")
+                   "캠핑", "목욕", "식사", "외식", "놀기", "체험", "행사", "대회", "모임", "쇼", "공연", "뮤지컬", "전시", "놀러", "다녀오는 길", "가는 길", "오는 길", "등산", "여행", "견학", "외출", "들과")
 
 
 _PLACE_THEN_SITUATION = re.compile(
@@ -73,6 +73,7 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
     for part in parts:
         # "조정민(민형의 사촌동생)" 같은 괄호 설명은 지운다
         part = re.sub(r"\s*[(（][^)）]*[)）]", "", part).strip()
+        part = re.sub(r"^(117|126)(?=$|[\s,])", r"\1동", part)  # "117 놀이터" -> "117동 놀이터" (우리집)
         if not part:
             continue
         # "삼성어린이박물관 다녀 옴" -> "삼성어린이박물관" (다녀옴은 덧말)
@@ -91,6 +92,13 @@ def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset())
         if (name_list and not people) or (words and all(w in known for w in words)):
             people += [w for w in (words if all(w in known for w in words) else tokens) if w not in people]
             continue
+        if len(tokens) == 2 and not place:  # "경미 병원 걷기대회, 월드컵경기장" -> 상황 + 장소
+            is_sit = [any(k in t.replace("놀이터", "") for k in SITUATION_WORDS) for t in tokens]
+            where = tokens[is_sit.index(False)] if sum(is_sit) == 1 else ""
+            if where and not any(w in known for w in where.split()):
+                place = where
+                situation.append(tokens[is_sit.index(True)])
+                continue
         if any(k in part.replace("놀이터", "") for k in SITUATION_WORDS):  # 놀이터는 장소
             # "연우 집 놀러 감" -> 장소 "연우 집" + 상황 "놀러 감"
             m = _PLACE_THEN_SITUATION.match(part)
