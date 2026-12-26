@@ -14,6 +14,7 @@ import os
 import re
 from pathlib import Path
 
+from . import safe_replace
 from .file_index import FileIndex
 from .naming import clean_part
 from .planner import iter_media, load_done
@@ -59,7 +60,7 @@ def set_place(folder: Path, place: str, index_path: Path, done_path: Path | None
                     moved[k] = v
                 tmp = done_path.with_suffix(".tmp")
                 tmp.write_text(json.dumps(moved, ensure_ascii=False, indent=1), encoding="utf-8")
-                os.replace(tmp, done_path)
+                safe_replace.replace(tmp, done_path)
             stats["새폴더"] = str(new_folder)
     idx.close()
     return stats

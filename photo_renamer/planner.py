@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable, Iterator
 
+from . import safe_replace
 from .file_index import FileIndex
 from .folder_hints import FolderHint, parse_folder_name
 from .metadata import MEDIA_EXTS, MediaInfo, read_media
@@ -364,7 +365,7 @@ def mark_done(done_path: Path, folder: Path, stage: str, file_count: int) -> Non
     done_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = done_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, done_path)
+    safe_replace.replace(tmp, done_path)
 
 
 def load_done(done_path: Path) -> dict:

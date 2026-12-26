@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from .dedupe import to_trash as trash  # noqa: F401 (cli에서 사용)
+from . import safe_replace
 from .file_index import FileIndex
 from .metadata import MEDIA_EXTS
 from .naming import OUR_NAME, clean_part, strip_counter, with_counter
@@ -168,7 +169,7 @@ def _save_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf-8")
-    os.replace(tmp, path)
+    safe_replace.replace(tmp, path)
 
 
 def _copy_one(src: Path, dst_dir: Path, cache: dict, hashes: dict[str, str]) -> tuple[str, str]:
@@ -192,7 +193,7 @@ def _copy_one(src: Path, dst_dir: Path, cache: dict, hashes: dict[str, str]) -> 
     dst = dst_dir / name
     tmp = dst.with_name(dst.name + ".part")
     shutil.copy2(src, tmp)
-    os.replace(tmp, dst)
+    safe_replace.replace(tmp, dst)
     existing[name] = size
     hashes[digest] = str(dst)
     return "복사", digest
@@ -298,4 +299,4 @@ def _record(log_path: Path, job: FolderJob) -> None:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = log_path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, log_path)
+    safe_replace.replace(tmp, log_path)
