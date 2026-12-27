@@ -221,9 +221,13 @@ def _remove_empty_dirs(root: Path, delete: Callable[[Path], None]) -> None:
                 continue
             for p in items:
                 delete(p)
-            d.rmdir()
-        except OSError:
-            pass
+            try:
+                d.rmdir()
+            except PermissionError:  # 읽기 전용으로 표시된 폴더는 윈도우가 지우지 못하게 함
+                os.chmod(d, 0o700)
+                d.rmdir()
+        except OSError as e:
+            print(f"빈 폴더를 지우지 못함: {d} ({e})")
 
 
 def run_upload(jobs: list[FolderJob], log_path: Path | None = None,

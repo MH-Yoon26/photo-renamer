@@ -38,7 +38,7 @@ SITUATION_WORDS = ("놀이", "파티", "생일", "잔치", "산책", "운동회"
 
 
 _PLACE_THEN_SITUATION = re.compile(
-    r"^(.*?(?:집|댁|공원|센터|농장|역|학교|유치원|어린이집|식당|휴게소|해수욕장|박물관|놀이터))\s+(.+)$")
+    r"^(.*?(?:집|댁|공원|센터|농장|역|학교|유치원|어린이집|식당|휴게소|해수욕장|박물관|놀이터|산))\s+(.+)$")
 
 
 def parse_folder_name(name: str, known: frozenset[str] | set[str] = frozenset()) -> FolderHint:
